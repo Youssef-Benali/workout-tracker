@@ -476,13 +476,38 @@ input[type="number"]::-webkit-inner-spin-button {
   margin-top: 4px;
 }
 
+/* The Programs screen is exactly one viewport tall: only the programs scroll,
+   so the version stays visible. */
+.screen-list {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 4px);
+  overflow: hidden;
+}
+
+.screen-list > :not(.list-scroll) {
+  flex-shrink: 0;
+}
+
+.list-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.list-scroll > * {
+  flex-shrink: 0;
+}
+
 .app-version {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin-top: auto;
-  padding-top: 24px;
+  padding-top: 4px;
 }
 
 .version-toggle {
@@ -495,6 +520,9 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .changelog {
   width: 100%;
+  max-height: 45vh;
+  max-height: 45dvh;
+  overflow-y: auto;
   padding: 18px 20px;
   border-radius: var(--card-radius);
   background: var(--card);

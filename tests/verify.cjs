@@ -3037,6 +3037,24 @@ async function main() {
      11. PWA shell and static safety checks
      --------------------------------------------------------------------- */
 
+  await scenario("The version stays on screen on any phone size", async ({ page }) => {
+    await page.evaluate(() => {
+      const programs = Array.from({ length: 12 }, (_, index) => ({ id: `p${index}`, title: `Program ${index}`, items: [] }));
+      localStorage.setItem("wt.v1.programs", JSON.stringify(programs));
+    });
+    await page.reload();
+    await page.waitForTimeout(400); // let the screen entrance animation finish
+    for (const [width, height] of [[320, 480], [360, 640], [390, 844], [430, 932], [740, 360]]) {
+      await page.setViewportSize({ width, height });
+      for (const open of [false, true]) {
+        const box = await page.locator(".version-toggle").boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height, `${width}x${height} open=${open}`);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+        await page.locator(".version-toggle").click();
+      }
+    }
+  });
+
   await scenario("Starting over an active workout asks first and Back keeps the program", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
@@ -3198,17 +3216,17 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v9"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v10"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v9";/);
-    assert.ok(appSource.includes('{ version: "v9",'));
-    await page.getByRole("button", { name: "Version v9", exact: true }).click();
-    assert.equal(await page.locator(".changelog-list li").count(), 9);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v10";/);
+    assert.ok(appSource.includes('{ version: "v10",'));
+    await page.getByRole("button", { name: "Version v10", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 10);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);

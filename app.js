@@ -28,6 +28,7 @@
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v10", date: "5 Dec 2026", text: "The version stays visible at the bottom of any screen size." },
     { version: "v9", date: "5 Dec 2026", text: "Version number and changelog on the Programs screen." },
     { version: "v8", date: "5 Dec 2026", text: "Safer workout replacement and merge undo, plus fixes for dates, renames, notes, Back and updates." },
     { version: "v7", date: "5 Dec 2026", text: "Backup and merge between phones." },
@@ -1395,7 +1396,8 @@
       navigate("program");
     });
 
-    screen.append(header, list, addButton, createChangelog());
+    const scroller = el("div", { class: "list-scroll" }, list, addButton);
+    screen.append(header, scroller, createChangelog());
     return screen;
   }
 
@@ -1428,7 +1430,6 @@
     toggle.addEventListener("click", () => {
       body.hidden = !body.hidden;
       toggle.setAttribute("aria-expanded", body.hidden ? "false" : "true");
-      if (!body.hidden) body.scrollIntoView({ block: "nearest" });
     });
     return el("footer", { class: "app-version" }, toggle, body);
   }
