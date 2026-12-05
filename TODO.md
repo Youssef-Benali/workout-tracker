@@ -73,6 +73,12 @@
 - [x] Empty exercises show one editable set row
 - [x] Cache bumped to `wt-v6`
 
+## M14 — Backup and merge
+- [x] JSON export with share/download fallback
+- [x] Validated import with clash, notes, program and name-mapping preview
+- [x] Snapshot, merged apply, idempotency and undo
+- [x] Cache bumped to `wt-v7`
+
 Push result: local commits only. `git push -u origin main` failed because no remote was supplied with the brief:
 
 ```text

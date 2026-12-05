@@ -29,6 +29,8 @@ step, no framework and no runtime dependencies.
 - **Inline exercise editing** on saved calendar sessions and Progress: rename an
   exercise everywhere or edit every set's weight and reps in that session
   without leaving the page.
+- **Backup & merge** between phones: export a JSON backup, preview every clash,
+  choose per date what to keep, map renamed exercises and undo the last merge.
 - **Automatic dark mode**, reduced-motion support, keyboard reordering and
   pointer drag reordering.
 - **Installable and offline-capable** through a web app manifest and service
@@ -57,13 +59,13 @@ name must change so installed copies receive the new files:
 
 1. Make and test your changes to the static files.
 2. In `sw.js`, change **only this line** to a new unique value, for example
-   `const CACHE_VERSION = "wt-v6";` → `const CACHE_VERSION = "wt-v7";`
+   `const CACHE_VERSION = "wt-v7";` → `const CACHE_VERSION = "wt-v8";`
 3. Commit and push to `main`, and let GitHub Pages finish deploying.
 4. Open the installed app twice with internet available: the first launch
    checks for and installs the new worker, the second launch serves the newly
    cached shell.
 5. Optionally verify the new version in Chrome DevTools → Application →
-   Service Workers / Cache Storage (`workout-tracker-shell-wt-v7`).
+   Service Workers / Cache Storage (`workout-tracker-shell-wt-v8`).
 
 Bumping the version is enough: the worker deletes superseded
 `workout-tracker-*` caches during activation and claims open clients. Because of
@@ -99,10 +101,10 @@ node tests/capture-screenshots.cjs
 the one-time barbell-weight migration, editor changes, pointer and keyboard
 reordering, workout logging, timer states, calendar and progress behaviour,
 inline per-set weight/reps editing (including body-weight and empty-set rows),
-offline loading, reload persistence, the 360 × 740 layout, icons, the manifest
-and service worker registration.
-`tests/capture-screenshots.cjs` writes the six screens in both colour schemes to
-`tests/screenshots/`.
+backup export, clash previews, merge and undo, offline loading, reload
+persistence, the 360 × 740 layout, icons, the manifest and service worker
+registration. `tests/capture-screenshots.cjs` writes the six screens in both
+colour schemes to `tests/screenshots/`.
 
 ## Files
 
@@ -124,13 +126,15 @@ sub-path. Data is stored in `localStorage` under the `wt.v1.` prefix —
 `wt.v1.programs`, `wt.v1.sessions`, `wt.v1.active` and `wt.v1.settings` — plus
 the per-day `notes` key, which holds `{ "YYYY-MM-DD": "text" }`. The one-time
 `importV1` and `barFixV1` flags record that the historical merge and the
-barbell-weight migration have completed.
+barbell-weight migration have completed. `backupBeforeMerge` holds the
+one-slot sessions/programs/notes snapshot used by Undo last merge.
 
 ## Known limitations
 
 - Data is local to this browser and device. It is lost if site data is cleared
   or the app is uninstalled.
-- There is no sync between devices or browsers.
+- There is no automatic sync between devices or browsers; use **Backup & merge**
+  to move data manually.
 - Rest-timer vibration cannot fire while the screen is off or the app is in the
   background (the Screen Wake Lock mitigates this while a workout is active).
 - Vibration works on Android Chrome only.

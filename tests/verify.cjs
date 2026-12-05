@@ -214,6 +214,68 @@ async function main() {
     });
   }
 
+  function makeBackupPayload({
+    sessions: backupSessions,
+    programs: backupPrograms,
+    notes: backupNotes,
+    importV1 = true,
+    barFixV1 = true
+  }) {
+    return {
+      format: "workout-tracker-backup",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        sessions: backupSessions,
+        programs: backupPrograms,
+        notes: backupNotes
+      },
+      migrations: { importV1, barFixV1 }
+    };
+  }
+
+  async function seedBackupData(page, data) {
+    await page.evaluate((payload) => {
+      localStorage.setItem("importV1", "1");
+      localStorage.setItem("barFixV1", "1");
+      localStorage.setItem("wt.v1.sessions", JSON.stringify(payload.sessions));
+      localStorage.setItem("wt.v1.programs", JSON.stringify(payload.programs));
+      localStorage.setItem("notes", JSON.stringify(payload.notes));
+      localStorage.removeItem("backupBeforeMerge");
+      location.hash = "#list";
+    }, data);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".screen-list");
+  }
+
+  async function openBackupPage(page) {
+    await page.getByLabel("Backup & merge", { exact: true }).click();
+    await page.waitForSelector(".screen-backup");
+  }
+
+  async function uploadBackupFile(page, payload) {
+    const buffer = Buffer.isBuffer(payload)
+      ? payload
+      : Buffer.from(
+          typeof payload === "string" ? payload : JSON.stringify(payload)
+        );
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "workout-backup-test.json",
+      mimeType: "application/json",
+      buffer
+    });
+    await page.waitForTimeout(100);
+  }
+
+  async function readBackupStores(page) {
+    return page.evaluate(() => ({
+      sessions: JSON.parse(localStorage.getItem("wt.v1.sessions") || "[]"),
+      programs: JSON.parse(localStorage.getItem("wt.v1.programs") || "[]"),
+      notes: JSON.parse(localStorage.getItem("notes") || "{}"),
+      snapshot: localStorage.getItem("backupBeforeMerge")
+    }));
+  }
+
   /* ---------------------------------------------------------------------
      1. First run
      --------------------------------------------------------------------- */
@@ -293,7 +355,8 @@ async function main() {
     assert.deepEqual(quickLinkLabels, [
       "Open workout",
       "Open training calendar",
-      "Open progress"
+      "Open progress",
+      "Backup & merge"
     ]);
 
     await page.getByLabel("Open progress", { exact: true }).click();
@@ -1923,6 +1986,586 @@ async function main() {
     await context.setOffline(false);
   }, { importHistory: true });
 
+  /* ---------------------------------------------------------------------
+     8c. Backup and merge
+     --------------------------------------------------------------------- */
+
+  await scenario("Backup export and merge keep both histories, stay idempotent and undo", async ({ page }) => {
+    const datasetA = {
+      sessions: [
+        {
+          id: "a-18",
+          date: "2026-11-18",
+          title: "Upper",
+          exercises: [
+            { n: "Bench", sets: [{ r: 8, w: 70, t: "09:00" }] }
+          ]
+        },
+        {
+          id: "a-20",
+          date: "2026-11-20",
+          title: "Lower",
+          exercises: [
+            { n: "Squat", sets: [{ r: 5, w: 80, t: "09:10" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "a-upper",
+          title: "Upper",
+          items: [
+            { n: "Lat Pull Down", w: 59, sets: 3 },
+            { n: "Bench", w: 70, sets: 3 }
+          ]
+        },
+        {
+          id: "a-legs",
+          title: "Legs",
+          items: [{ n: "Squat", w: 80, sets: 3 }]
+        }
+      ],
+      notes: {
+        "2026-11-18": "A new day note",
+        "2026-11-20": "A shared note"
+      }
+    };
+    const datasetB = {
+      sessions: [
+        {
+          id: "b-19",
+          date: "2026-11-19",
+          title: "Upper",
+          exercises: [
+            { n: "Bench", sets: [{ r: 6, w: 72.5, t: "10:00" }] }
+          ]
+        },
+        {
+          id: "b-20",
+          date: "2026-11-20",
+          title: "Lower",
+          exercises: [
+            { n: "Squat", sets: [{ r: 6, w: 75, t: "10:10" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "b-upper",
+          title: "Upper",
+          items: [
+            { n: "Squat", w: 60, sets: 3 },
+            { n: "Bench", w: 72.5, sets: 3 }
+          ]
+        }
+      ],
+      notes: {
+        "2026-11-20": "B shared note",
+        "2026-11-21": "B only note"
+      }
+    };
+
+    await seedBackupData(page, datasetA);
+    await openBackupPage(page);
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Undo last merge", exact: true })
+        .isDisabled(),
+      true
+    );
+    await page.evaluate(() => {
+      try {
+        Object.defineProperty(navigator, "share", {
+          configurable: true,
+          value: undefined
+        });
+        Object.defineProperty(navigator, "canShare", {
+          configurable: true,
+          value: undefined
+        });
+      } catch (error) {
+        // A missing share implementation falls back to a download.
+      }
+    });
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export backup", exact: true }).click()
+    ]);
+    assert.match(
+      download.suggestedFilename(),
+      /^workout-backup-\d{4}-\d{2}-\d{2}\.json$/
+    );
+    const downloadPath = await download.path();
+    assert.ok(downloadPath);
+    const exportedText = fs.readFileSync(downloadPath, "utf8");
+    const exported = JSON.parse(exportedText);
+    assert.deepEqual(Object.keys(exported).sort(), [
+      "data",
+      "exportedAt",
+      "format",
+      "migrations",
+      "version"
+    ]);
+    assert.equal(exported.format, "workout-tracker-backup");
+    assert.equal(exported.version, 1);
+    assert.ok(!Number.isNaN(Date.parse(exported.exportedAt)));
+    assert.deepEqual(exported.migrations, {
+      importV1: true,
+      barFixV1: true
+    });
+    assert.deepEqual(exported.data.sessions, datasetA.sessions);
+    assert.deepEqual(exported.data.programs, datasetA.programs);
+    assert.deepEqual(exported.data.notes, datasetA.notes);
+    assert.equal("cache" in exported, false);
+    assert.equal("serviceWorker" in exported, false);
+
+    await page.evaluate(() => {
+      window.__sharedBackup = null;
+      Object.defineProperty(navigator, "canShare", {
+        configurable: true,
+        value: (data) => Array.isArray(data.files) && data.files.length === 1
+      });
+      Object.defineProperty(navigator, "share", {
+        configurable: true,
+        value: async (data) => {
+          window.__sharedBackup = {
+            files: data.files.map((file) => ({
+              name: file.name,
+              type: file.type
+            }))
+          };
+        }
+      });
+    });
+    await page.getByRole("button", { name: "Export backup", exact: true }).click();
+    await page.waitForFunction(() => window.__sharedBackup !== null);
+    const shared = await page.evaluate(() => window.__sharedBackup);
+    assert.equal(shared.files.length, 1);
+    assert.match(
+      shared.files[0].name,
+      /^workout-backup-\d{4}-\d{2}-\d{2}\.json$/
+    );
+    assert.equal(shared.files[0].type, "application/json");
+
+    await seedBackupData(page, datasetB);
+    await openBackupPage(page);
+    await uploadBackupFile(page, exportedText);
+    await page.waitForSelector(".backup-preview .backup-card");
+    let summary = sanitize(await page.locator(".backup-summary").textContent());
+    assert.match(summary, /1 session will be added/);
+    assert.match(summary, /0 identical sessions skipped/);
+    assert.match(summary, /1 clash needs a decision/);
+    assert.match(summary, /2 notes will be merged/);
+    assert.match(summary, /1 program will be added/);
+    assert.match(summary, /1 exercise will be appended/);
+    const clashText = sanitize(await page.locator(".merge-clash").textContent());
+    assert.match(clashText, /Friday 20 November 2026/);
+    assert.match(clashText, /Lower: Squat \(75 kg × 6 reps\)/);
+    assert.match(clashText, /Lower: Squat \(80 kg × 5 reps\)/);
+    assert.equal(
+      await page.locator('.merge-choice[aria-pressed="true"]').textContent(),
+      "Keep this phone"
+    );
+
+    await page.getByRole("button", { name: "Keep both", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-summary")
+          ?.textContent.includes("2 sessions will be added")
+    );
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    assert.match(
+      sanitize(await page.locator(".backup-results").textContent()),
+      /Added 2 sessions, resolved 1 clashes, merged 2 notes, added 1 programs/
+    );
+
+    let stores = await readBackupStores(page);
+    assert.deepEqual(
+      stores.sessions.map((session) => session.date),
+      ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-20"]
+    );
+    assert.equal(stores.sessions.length, 4);
+    assert.equal(new Set(stores.sessions.map((session) => session.id)).size, 4);
+    assert.deepEqual(
+      stores.sessions
+        .filter((session) => session.date === "2026-11-20")
+        .map((session) => [
+          session.title,
+          session.exercises[0].n,
+          session.exercises[0].sets[0].w
+        ]),
+      [
+        ["Lower", "Squat", 75],
+        ["Lower", "Squat", 80]
+      ]
+    );
+    assert.equal(
+      stores.notes["2026-11-20"],
+      "B shared note\n\nA shared note"
+    );
+    assert.equal(stores.notes["2026-11-18"], "A new day note");
+    assert.equal(stores.notes["2026-11-21"], "B only note");
+    const upper = stores.programs.find((program) => program.title === "Upper");
+    assert.deepEqual(
+      upper.items.map((item) => item.n),
+      ["Squat", "Bench", "Lat Pull Down"]
+    );
+    assert.equal(upper.id, "b-upper");
+    assert.equal(
+      stores.programs.some((program) => program.title === "Legs"),
+      true
+    );
+    assert.ok(stores.snapshot);
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("importV1")),
+      "1"
+    );
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("barFixV1")),
+      "1"
+    );
+
+    const afterMerge = await readBackupStores(page);
+    await uploadBackupFile(page, exportedText);
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-preview")
+          ?.textContent.includes("Nothing new to merge")
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Apply merge", exact: true }).count(),
+      0
+    );
+    assert.deepEqual(await readBackupStores(page), afterMerge);
+
+    await page.getByRole("button", { name: "Undo last merge", exact: true }).click();
+    await page.waitForSelector(".backup-undo .backup-card");
+    await page.getByRole("button", { name: "Restore backup", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-results")
+          ?.textContent.includes("Last merge undone.")
+    );
+    stores = await readBackupStores(page);
+    assert.deepEqual(stores.sessions, datasetB.sessions);
+    assert.deepEqual(stores.programs, datasetB.programs);
+    assert.deepEqual(stores.notes, datasetB.notes);
+    assert.equal(stores.snapshot, null);
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Undo last merge", exact: true })
+        .isDisabled(),
+      true
+    );
+  });
+
+  await scenario("Backup clash choices keep this phone, imported or both", async ({ page }) => {
+    const local = {
+      sessions: [
+        {
+          id: "local-1",
+          date: "2026-12-01",
+          title: "Local",
+          exercises: [
+            { n: "Bench", sets: [{ r: 8, w: 70, t: "10:00" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "local-p",
+          title: "P",
+          items: [{ n: "Bench", w: 70, sets: 3 }]
+        }
+      ],
+      notes: {}
+    };
+    const incoming = {
+      sessions: [
+        {
+          id: "imp-1",
+          date: "2026-12-01",
+          title: "Imported",
+          exercises: [
+            { n: "Squat", sets: [{ r: 5, w: 80, t: "11:00" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "imp-p",
+          title: "P",
+          items: [{ n: "Squat", w: 80, sets: 3 }]
+        }
+      ],
+      notes: {}
+    };
+    const file = makeBackupPayload(incoming);
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    await uploadBackupFile(page, file);
+    await page.waitForSelector(".backup-preview .backup-card");
+    assert.equal(
+      await page.locator('.merge-choice[aria-pressed="true"]').textContent(),
+      "Keep this phone"
+    );
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    let stores = await readBackupStores(page);
+    assert.equal(stores.sessions.length, 1);
+    assert.equal(stores.sessions[0].title, "Local");
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    await uploadBackupFile(page, file);
+    await page.waitForSelector(".backup-preview .backup-card");
+    await page.getByRole("button", { name: "Keep imported", exact: true }).click();
+    await page.waitForTimeout(30);
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    stores = await readBackupStores(page);
+    assert.equal(stores.sessions.length, 1);
+    assert.equal(stores.sessions[0].title, "Imported");
+    assert.equal(stores.sessions[0].id, "imp-1");
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    await uploadBackupFile(page, file);
+    await page.waitForSelector(".backup-preview .backup-card");
+    await page.getByRole("button", { name: "Keep both", exact: true }).click();
+    await page.waitForTimeout(30);
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    stores = await readBackupStores(page);
+    assert.equal(stores.sessions.length, 2);
+    assert.deepEqual(
+      stores.sessions.map((session) => session.title).sort(),
+      ["Imported", "Local"]
+    );
+  });
+
+  await scenario("Backup mapping, migration safety and corrupt files", async ({ page }) => {
+    const local = {
+      sessions: [
+        {
+          id: "local-calves",
+          date: "2026-11-19",
+          title: "Lower",
+          exercises: [
+            { n: "Calves", sets: [{ r: 8, w: 20, t: "10:00" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "local-lower",
+          title: "Lower",
+          items: [{ n: "Calves", w: 20, sets: 3 }]
+        }
+      ],
+      notes: {}
+    };
+    const incoming = {
+      sessions: [
+        {
+          id: "imp-calve",
+          date: "2026-11-21",
+          title: "Lower",
+          exercises: [
+            { n: "Calve", sets: [{ r: 9, w: 25, t: "11:00" }] }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "imp-lower",
+          title: "Lower",
+          items: [{ n: "Calve", w: 25, sets: 3 }]
+        }
+      ],
+      notes: {}
+    };
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    await uploadBackupFile(page, makeBackupPayload(incoming));
+    await page.waitForSelector(".merge-mapping-row");
+    const mappingSelect = page.getByLabel("Mapping for Calve");
+    assert.equal(await mappingSelect.inputValue(), "");
+    assert.deepEqual(
+      await mappingSelect
+        .locator("option")
+        .evaluateAll((options) => options.map((option) => option.textContent)),
+      ["Keep as is", "Map to Calves"]
+    );
+    await mappingSelect.selectOption("Calves");
+    assert.equal(await mappingSelect.inputValue(), "Calves");
+    await page.waitForTimeout(50);
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    let stores = await readBackupStores(page);
+    assert.equal(stores.sessions.length, 2);
+    assert.equal(
+      stores.sessions.some((session) =>
+        session.exercises.some((exercise) => exercise.n === "Calve")
+      ),
+      false
+    );
+    assert.equal(
+      stores.sessions.some((session) =>
+        session.exercises.some((exercise) => exercise.n === "Calves")
+      ),
+      true
+    );
+    assert.deepEqual(
+      stores.programs.find((program) => program.title === "Lower").items.map(
+        (item) => item.n
+      ),
+      ["Calves"]
+    );
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    const before = await readBackupStores(page);
+    await uploadBackupFile(
+      page,
+      makeBackupPayload({
+        sessions: incoming.sessions,
+        programs: incoming.programs,
+        notes: incoming.notes,
+        importV1: false
+      })
+    );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-message.is-error")
+          ?.textContent.includes(
+            "Update the app on the other phone, open it once, then export again."
+          )
+    );
+    assert.equal(await page.locator(".backup-preview .backup-card").count(), 0);
+    assert.deepEqual(await readBackupStores(page), before);
+
+    await uploadBackupFile(
+      page,
+      makeBackupPayload({
+        sessions: incoming.sessions,
+        programs: incoming.programs,
+        notes: incoming.notes,
+        barFixV1: false
+      })
+    );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-message.is-error")
+          ?.textContent.includes(
+            "Update the app on the other phone, open it once, then export again."
+          )
+    );
+    assert.equal(await page.locator(".backup-preview .backup-card").count(), 0);
+    assert.deepEqual(await readBackupStores(page), before);
+
+    await uploadBackupFile(page, Buffer.from("{not valid json"));
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-message.is-error")
+          ?.textContent.includes("not valid JSON")
+    );
+    assert.equal(await page.locator(".backup-preview .backup-card").count(), 0);
+    assert.deepEqual(await readBackupStores(page), before);
+
+    await uploadBackupFile(page, {
+      format: "something-else",
+      version: 1,
+      data: { sessions: [], programs: [], notes: {} },
+      migrations: { importV1: true, barFixV1: true }
+    });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-message.is-error")
+          ?.textContent.includes("not a Workout Tracker backup")
+    );
+    assert.equal(await page.locator(".backup-preview .backup-card").count(), 0);
+    assert.deepEqual(await readBackupStores(page), before);
+
+    await uploadBackupFile(page, Buffer.alloc(5 * 1024 * 1024 + 1, 32));
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".backup-message.is-error")
+          ?.textContent.includes("too large")
+    );
+    assert.equal(await page.locator(".backup-preview .backup-card").count(), 0);
+    assert.deepEqual(await readBackupStores(page), before);
+    assert.equal(before.snapshot, null);
+  });
+
+  await scenario("Backup import clamps overlong strings", async ({ page }) => {
+    const local = {
+      sessions: [],
+      programs: [
+        {
+          id: "local-home",
+          title: "Home",
+          items: [{ n: "Bench", w: 70, sets: 3 }]
+        }
+      ],
+      notes: {}
+    };
+    const incoming = {
+      sessions: [
+        {
+          id: "imp-long",
+          date: "2026-12-02",
+          title: "T".repeat(200),
+          exercises: [
+            {
+              n: "E".repeat(200),
+              sets: [{ r: 8, w: 70, t: "10:00" }]
+            }
+          ]
+        }
+      ],
+      programs: [
+        {
+          id: "imp-long-program",
+          title: "P".repeat(200),
+          items: [{ n: "N".repeat(200), w: 70, sets: 3 }]
+        }
+      ],
+      notes: { "2026-12-02": "Z".repeat(20000) }
+    };
+
+    await seedBackupData(page, local);
+    await openBackupPage(page);
+    await uploadBackupFile(page, makeBackupPayload(incoming));
+    await page.waitForSelector(".backup-preview .backup-card");
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+
+    const stores = await readBackupStores(page);
+    const session = stores.sessions.find(
+      (candidate) => candidate.date === "2026-12-02"
+    );
+    assert.equal(session.title.length, 80);
+    assert.equal(session.exercises[0].n.length, 70);
+    assert.equal(stores.notes["2026-12-02"].length, 10000);
+    const program = stores.programs.find(
+      (candidate) => candidate.id === "imp-long-program"
+    );
+    assert.equal(program.title.length, 80);
+    assert.equal(program.items[0].n.length, 70);
+  });
+
   await scenario("Screen Wake Lock is requested while active and released", async ({ page }) => {
     await startUpperFromList(page);
     await page.addInitScript(() => {
@@ -2464,14 +3107,14 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v6"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v7"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v6";/);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v7";/);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /clients\.claim/);
     assert.match(swSource, /caches\.delete/);

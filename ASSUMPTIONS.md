@@ -55,6 +55,18 @@ The product brief is the source of truth. Where it leaves a detail open, this fi
 - Renaming updates every past session and every program item with the exact old name. An empty name shows "Name required"; a name already present in the same calendar session shows "Name already used" and saves nothing. From Progress the duplicate check covers every session that contains the old name.
 - Only one editor is open at a time. Done saves, re-renders and keeps that session card open, Enter saves, Escape and Cancel close without saving, and tapping the row again closes it.
 
+## Backup and merge
+
+- The backup file contains only `sessions`, `programs` and `notes`, plus the `importV1`/`barFixV1` migration booleans. Active workouts, settings, flags, service-worker data and caches are never exported.
+- Export uses `navigator.share({ files })` when the browser can share files, with a normal Blob download as the fallback. The filename uses the phone's local date.
+- Imported files are validated for format, version, migration booleans and the exact session/program/note shapes before anything is shown. The file is capped at 5 MB and all imported strings are clamped to the app's existing limits. `importV1` or `barFixV1` being false blocks the import with "Update the app on the other phone, open it once, then export again."
+- Sessions are merged by date. Identical means the same date and the same program name, exercises and sets (ids are ignored). New dates are added. A date with different content is a clash with a default "Keep this phone" choice. Because the schema allows more than one session on a date, "Keep both" keeps the local session and adds the imported one; "Keep imported" replaces the local sessions on that date. Added sessions get a new id only when theirs would collide, and the merged list is sorted by date.
+- Same-date notes are combined as this phone's note, a blank line, then the imported note. Re-importing a file whose note is already the suffix of the merged note is a no-op, which keeps the merge idempotent.
+- Programs merge by exact program name. Existing programs keep their ids, order and items; imported exercises missing from a same-name program are appended in imported order. New programs are added.
+- Exercise names that exist only in the imported file are listed with a per-name mapping selector. Mapping applies to imported sessions and programs before the merge; local data is never renamed by a mapping.
+- The undo snapshot is `backupBeforeMerge = { sessions, programs, notes }`, written before the merged data and overwritten on every Apply. Undo restores those three stores exactly and then deletes the snapshot. Nothing else, including `importV1`/`barFixV1`, is changed by Apply or Undo.
+- The merge preview and Apply are the only write path; choosing a file, mapping names or changing clash choices writes nothing.
+
 ## Visual and accessibility details
 
 - All dynamic user strings are rendered with DOM text nodes and attributes. The only `innerHTML` assignments use closed, hard-coded SVG icon and illustration maps; no user text is ever interpolated into markup.

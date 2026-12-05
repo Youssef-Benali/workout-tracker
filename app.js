@@ -9,14 +9,25 @@
   const APP_NAME = "Workout Tracker";
   const BREAKS = [60, 120, 180];
   const DEFAULT_BREAK = 120;
-  const VALID_VIEWS = new Set(["list", "program", "work", "log", "progress"]);
+  const VALID_VIEWS = new Set([
+    "list",
+    "program",
+    "work",
+    "log",
+    "progress",
+    "backup"
+  ]);
   const STORAGE_KEYS = Object.freeze({
     programs: "wt.v1.programs",
     sessions: "wt.v1.sessions",
     active: "wt.v1.active",
     settings: "wt.v1.settings",
-    notes: "notes"
+    notes: "notes",
+    backupBeforeMerge: "backupBeforeMerge"
   });
+  const BACKUP_FORMAT = "workout-tracker-backup";
+  const BACKUP_VERSION = 1;
+  const BACKUP_MAX_BYTES = 5 * 1024 * 1024;
   const MONTHS = [
     "January",
     "February",
@@ -61,7 +72,8 @@
     program: "Edit program",
     work: "Workout",
     log: "Calendar",
-    progress: "Progress"
+    progress: "Progress",
+    backup: "Backup & merge"
   });
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -317,6 +329,8 @@
       '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
     minus:
       '<path d="M5 12h14"/>',
+    download:
+      '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>',
     grip:
       '<circle cx="9" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"/>'
   });
@@ -1205,6 +1219,9 @@
       case "progress":
         screen = renderProgressScreen();
         break;
+      case "backup":
+        screen = renderBackupScreen();
+        break;
       case "list":
       default:
         screen = renderProgramList();
@@ -1250,7 +1267,8 @@
         { class: "header-actions", "aria-label": "Quick links" },
         iconButton("dumbbell", "Open workout", () => navigate("work")),
         iconButton("calendar", "Open training calendar", () => navigate("log")),
-        iconButton("trendingUp", "Open progress", () => navigate("progress"))
+        iconButton("trendingUp", "Open progress", () => navigate("progress")),
+        iconButton("download", "Backup & merge", () => navigate("backup"))
       )
     );
 
@@ -3584,6 +3602,955 @@
     }
 
     screen.append(card);
+    return screen;
+  }
+
+  /* -----------------------------------------------------------------------
+     Backup and merge
+     ----------------------------------------------------------------------- */
+
+  const BACKUP_LIMITS = Object.freeze({
+    sessions: 5000,
+    exercises: 200,
+    sets: 100,
+    programs: 200,
+    programItems: 200,
+    notes: 5000,
+    noteLength: 10000,
+    nameLength: 70,
+    titleLength: 80,
+    idLength: 120
+  });
+
+  function cloneJson(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function clampBackupText(value, maxLength) {
+    return String(value === null || value === undefined ? "" : value).slice(
+      0,
+      maxLength
+    );
+  }
+
+  function readBackupSnapshot() {
+    const value = readJson(STORAGE_KEYS.backupBeforeMerge, null);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (!Array.isArray(value.sessions) || !Array.isArray(value.programs)) {
+      return null;
+    }
+    if (!value.notes || typeof value.notes !== "object" || Array.isArray(value.notes)) {
+      return null;
+    }
+    return value;
+  }
+
+  function normalizeBackupUpload(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { error: "This file is not a Workout Tracker backup." };
+    }
+    if (parsed.format !== BACKUP_FORMAT) {
+      return { error: "This file is not a Workout Tracker backup." };
+    }
+    if (parsed.version !== BACKUP_VERSION) {
+      return { error: "This backup version is not supported." };
+    }
+    const data = parsed.data;
+    const migrations = parsed.migrations;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { error: "The backup data is missing or invalid." };
+    }
+    if (
+      !migrations ||
+      typeof migrations !== "object" ||
+      Array.isArray(migrations) ||
+      typeof migrations.importV1 !== "boolean" ||
+      typeof migrations.barFixV1 !== "boolean"
+    ) {
+      return { error: "The backup migration information is missing or invalid." };
+    }
+    if (!Array.isArray(data.sessions) || data.sessions.length > BACKUP_LIMITS.sessions) {
+      return { error: "The backup sessions are missing or too large." };
+    }
+    if (!Array.isArray(data.programs) || data.programs.length > BACKUP_LIMITS.programs) {
+      return { error: "The backup programs are missing or too large." };
+    }
+    if (!data.notes || typeof data.notes !== "object" || Array.isArray(data.notes)) {
+      return { error: "The backup notes are missing or invalid." };
+    }
+    const noteDates = Object.keys(data.notes);
+    if (noteDates.length > BACKUP_LIMITS.notes) {
+      return { error: "The backup contains too many notes." };
+    }
+
+    const sessions = [];
+    for (const entry of data.sessions) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        !isValidDateString(entry.date) ||
+        typeof entry.id !== "string" ||
+        typeof entry.title !== "string" ||
+        !Array.isArray(entry.exercises) ||
+        entry.exercises.length > BACKUP_LIMITS.exercises
+      ) {
+        return { error: "The backup contains invalid session data." };
+      }
+      const exercises = [];
+      for (const exercise of entry.exercises) {
+        if (
+          !exercise ||
+          typeof exercise !== "object" ||
+          Array.isArray(exercise) ||
+          typeof exercise.n !== "string" ||
+          !Array.isArray(exercise.sets) ||
+          exercise.sets.length > BACKUP_LIMITS.sets
+        ) {
+          return { error: "The backup contains invalid exercise data." };
+        }
+        const sets = [];
+        for (const set of exercise.sets) {
+          if (
+            !set ||
+            typeof set !== "object" ||
+            Array.isArray(set) ||
+            typeof set.w !== "number" ||
+            !Number.isFinite(set.w) ||
+            typeof set.r !== "number" ||
+            !Number.isFinite(set.r) ||
+            typeof set.t !== "string" ||
+            !/^\d{2}:\d{2}$/.test(set.t)
+          ) {
+            return { error: "The backup contains invalid set data." };
+          }
+          sets.push({
+            w: normalizeWeight(set.w),
+            r: normalizeSessionReps(set.r),
+            t: set.t
+          });
+        }
+        exercises.push({
+          n: clampBackupText(exercise.n, BACKUP_LIMITS.nameLength),
+          sets
+        });
+      }
+      sessions.push({
+        id: clampBackupText(entry.id, BACKUP_LIMITS.idLength) || makeId("session"),
+        date: entry.date,
+        title: clampBackupText(entry.title, BACKUP_LIMITS.titleLength) || "Workout",
+        exercises
+      });
+    }
+
+    const programs = [];
+    for (const entry of data.programs) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        typeof entry.id !== "string" ||
+        typeof entry.title !== "string" ||
+        !Array.isArray(entry.items) ||
+        entry.items.length > BACKUP_LIMITS.programItems
+      ) {
+        return { error: "The backup contains invalid program data." };
+      }
+      const items = [];
+      for (const item of entry.items) {
+        if (
+          !item ||
+          typeof item !== "object" ||
+          Array.isArray(item) ||
+          typeof item.n !== "string" ||
+          typeof item.w !== "number" ||
+          !Number.isFinite(item.w) ||
+          typeof item.sets !== "number" ||
+          !Number.isFinite(item.sets)
+        ) {
+          return { error: "The backup contains invalid program exercise data." };
+        }
+        items.push({
+          n: clampBackupText(item.n, BACKUP_LIMITS.nameLength),
+          w: normalizeWeight(item.w),
+          sets: clampInt(item.sets, 1, 6)
+        });
+      }
+      programs.push({
+        id: clampBackupText(entry.id, BACKUP_LIMITS.idLength) || makeId("program"),
+        title: clampBackupText(entry.title, BACKUP_LIMITS.titleLength) || "My program",
+        items
+      });
+    }
+
+    const notes = {};
+    for (const date of noteDates) {
+      if (!isValidDateString(date) || typeof data.notes[date] !== "string") {
+        return { error: "The backup contains invalid notes." };
+      }
+      const text = clampBackupText(data.notes[date], BACKUP_LIMITS.noteLength);
+      if (text.trim()) notes[date] = text;
+    }
+
+    return {
+      backup: {
+        sessions,
+        programs,
+        notes,
+        migrations: {
+          importV1: migrations.importV1,
+          barFixV1: migrations.barFixV1
+        }
+      }
+    };
+  }
+
+  function sessionContentKey(session) {
+    return JSON.stringify({
+      title: session.title,
+      exercises: session.exercises.map((exercise) => ({
+        n: exercise.n,
+        sets: exercise.sets.map((set) => [set.w, set.r, set.t])
+      }))
+    });
+  }
+
+  function groupSessionsByDate(list) {
+    const map = new Map();
+    list.forEach((session) => {
+      if (!map.has(session.date)) map.set(session.date, []);
+      map.get(session.date).push(session);
+    });
+    return map;
+  }
+
+  function formatSessionSummary(session) {
+    const exercises = session.exercises.map((exercise) => {
+      const sets = exercise.sets.length
+        ? exercise.sets
+            .map((set) => {
+              const weight =
+                Number(set.w) > 0
+                  ? `${formatNumber(set.w)} kg`
+                  : "Body weight";
+              const reps = Number(set.r) > 0 ? `${set.r} reps` : "no reps";
+              return `${weight} × ${reps}`;
+            })
+            .join(", ")
+        : "no sets";
+      return `${exercise.n} (${sets})`;
+    });
+    return `${session.title}: ${exercises.length ? exercises.join(" · ") : "no exercises"}`;
+  }
+
+  function collectExerciseNames(sessionList, programList) {
+    const names = [];
+    const seen = new Set();
+    const add = (value) => {
+      const name = String(value === null || value === undefined ? "" : value).trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      names.push(name);
+    };
+    sessionList.forEach((session) => {
+      session.exercises.forEach((exercise) => add(exercise.n));
+    });
+    programList.forEach((program) => {
+      program.items.forEach((item) => add(item.n));
+    });
+    return names;
+  }
+
+  function localExerciseNames() {
+    const names = collectExerciseNames(sessions, programs);
+    if (activeWorkout) {
+      const seen = new Set(names);
+      activeWorkout.exercises.forEach((exercise) => {
+        const name = String(
+          exercise.n === null || exercise.n === undefined ? "" : exercise.n
+        ).trim();
+        if (!name || seen.has(name)) return;
+        seen.add(name);
+        names.push(name);
+      });
+    }
+    return names;
+  }
+
+  function importedOnlyExerciseNames(imported) {
+    const localNames = new Set(localExerciseNames());
+    return collectExerciseNames(imported.sessions, imported.programs).filter(
+      (name) => !localNames.has(name)
+    );
+  }
+
+  function applyExerciseNameMap(imported, nameMap) {
+    const mapped = cloneJson(imported);
+    const rename = (name) => {
+      const key = String(name === null || name === undefined ? "" : name).trim();
+      return nameMap[key] ? nameMap[key] : name;
+    };
+    mapped.sessions.forEach((session) => {
+      session.exercises.forEach((exercise) => {
+        exercise.n = rename(exercise.n);
+      });
+    });
+    mapped.programs.forEach((program) => {
+      program.items.forEach((item) => {
+        item.n = rename(item.n);
+      });
+    });
+    return mapped;
+  }
+
+  function cloneSessionWithUniqueId(session, usedIds) {
+    const copy = cloneJson(session);
+    let id = typeof copy.id === "string" ? copy.id : "";
+    if (!id || usedIds.has(id)) {
+      do {
+        id = makeId("session");
+      } while (usedIds.has(id));
+    }
+    copy.id = id;
+    usedIds.add(id);
+    return copy;
+  }
+
+  function cloneProgramWithUniqueId(program, usedIds) {
+    const copy = cloneJson(program);
+    let id = typeof copy.id === "string" ? copy.id : "";
+    if (!id || usedIds.has(id)) {
+      do {
+        id = makeId("program");
+      } while (usedIds.has(id));
+    }
+    copy.id = id;
+    usedIds.add(id);
+    return copy;
+  }
+
+  function computeMergePreview(importedInput, nameMap, clashChoices) {
+    const imported = applyExerciseNameMap(importedInput, nameMap);
+    const localByDate = groupSessionsByDate(sessions);
+    const importedByDate = groupSessionsByDate(imported.sessions);
+    const mergedSessions = cloneJson(sessions);
+    const usedSessionIds = new Set(sessions.map((session) => session.id));
+    let addedSessions = 0;
+    let identicalSessions = 0;
+    let removedSessions = 0;
+    const clashGroups = [];
+
+    const allDates = new Set([...localByDate.keys(), ...importedByDate.keys()]);
+    Array.from(allDates)
+      .sort()
+      .forEach((date) => {
+        const localList = localByDate.get(date) || [];
+        const importedList = importedByDate.get(date) || [];
+        if (importedList.length === 0) return;
+        if (localList.length === 0) {
+          importedList.forEach((session) => {
+            mergedSessions.push(cloneSessionWithUniqueId(session, usedSessionIds));
+            addedSessions += 1;
+          });
+          return;
+        }
+        const localKeys = new Set(
+          localList.map((session) => sessionContentKey(session))
+        );
+        const differing = importedList.filter(
+          (session) => !localKeys.has(sessionContentKey(session))
+        );
+        const identical = importedList.filter((session) =>
+          localKeys.has(sessionContentKey(session))
+        );
+        identicalSessions += identical.length;
+        if (differing.length === 0) return;
+
+        const choice = clashChoices[date] || "phone";
+        clashGroups.push({
+          date,
+          localSessions: localList,
+          importedSessions: importedList,
+          choice
+        });
+
+        if (choice === "imported") {
+          const before = mergedSessions.length;
+          for (let index = mergedSessions.length - 1; index >= 0; index -= 1) {
+            if (mergedSessions[index].date === date) {
+              mergedSessions.splice(index, 1);
+            }
+          }
+          removedSessions += before - mergedSessions.length;
+          importedList.forEach((session) => {
+            mergedSessions.push(cloneSessionWithUniqueId(session, usedSessionIds));
+            addedSessions += 1;
+          });
+        } else if (choice === "both") {
+          differing.forEach((session) => {
+            mergedSessions.push(cloneSessionWithUniqueId(session, usedSessionIds));
+            addedSessions += 1;
+          });
+        }
+      });
+
+    mergedSessions.sort((a, b) => a.date.localeCompare(b.date));
+
+    const mergedNotes = cloneJson(readNotes());
+    let notesChanged = 0;
+    Object.keys(imported.notes).forEach((date) => {
+      const importedText = imported.notes[date];
+      if (!Object.prototype.hasOwnProperty.call(mergedNotes, date)) {
+        mergedNotes[date] = importedText;
+        notesChanged += 1;
+        return;
+      }
+      const localText = mergedNotes[date];
+      if (localText === importedText) return;
+      if (localText.endsWith(`\n\n${importedText}`)) return;
+      mergedNotes[date] = `${localText}\n\n${importedText}`;
+      notesChanged += 1;
+    });
+
+    const mergedPrograms = cloneJson(programs);
+    const usedProgramIds = new Set(programs.map((program) => program.id));
+    let programsAdded = 0;
+    let programItemsAdded = 0;
+    imported.programs.forEach((program) => {
+      const existing = mergedPrograms.find(
+        (candidate) => candidate.title === program.title
+      );
+      if (!existing) {
+        mergedPrograms.push(cloneProgramWithUniqueId(program, usedProgramIds));
+        programsAdded += 1;
+        return;
+      }
+      const existingNames = new Set(existing.items.map((item) => item.n));
+      program.items.forEach((item) => {
+        if (existingNames.has(item.n)) return;
+        existing.items.push(cloneJson(item));
+        existingNames.add(item.n);
+        programItemsAdded += 1;
+      });
+    });
+
+    const hasChanges =
+      addedSessions > 0 ||
+      removedSessions > 0 ||
+      notesChanged > 0 ||
+      programsAdded > 0 ||
+      programItemsAdded > 0;
+
+    return {
+      sessions: mergedSessions,
+      programs: mergedPrograms,
+      notes: mergedNotes,
+      addedSessions,
+      identicalSessions,
+      removedSessions,
+      clashGroups,
+      clashCount: clashGroups.length,
+      notesChanged,
+      programsAdded,
+      programItemsAdded,
+      nothingNew: !hasChanges && clashGroups.length === 0
+    };
+  }
+
+  function buildBackupPayload() {
+    return {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toJSON(),
+      data: {
+        sessions: cloneJson(sessions),
+        programs: cloneJson(programs),
+        notes: readNotes()
+      },
+      migrations: {
+        importV1: readStorage(IMPORT_FLAG_V1) !== null,
+        barFixV1: readStorage(BAR_FIX_FLAG_V1) !== null
+      }
+    };
+  }
+
+  function downloadBackupFile(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (error) {
+        // The download is already started.
+      }
+    }, 1000);
+  }
+
+  async function exportBackupFile() {
+    const payload = buildBackupPayload();
+    const json = JSON.stringify(payload, null, 2);
+    const filename = `workout-backup-${localDateString()}.json`;
+    const blob = new Blob([json], { type: "application/json" });
+    let file = null;
+    let canShare = false;
+    if (typeof File === "function") {
+      try {
+        file = new File([blob], filename, { type: "application/json" });
+        canShare =
+          typeof navigator.share === "function" &&
+          (typeof navigator.canShare !== "function" ||
+            navigator.canShare({ files: [file] }));
+      } catch (error) {
+        canShare = false;
+      }
+    }
+    if (canShare && file) {
+      try {
+        await navigator.share({ files: [file] });
+        return "Backup shared.";
+      } catch (error) {
+        if (error && error.name === "AbortError") {
+          return "Export cancelled.";
+        }
+      }
+    }
+    downloadBackupFile(blob, filename);
+    return "Backup downloaded.";
+  }
+
+  function readBackupFileText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("Read failed"));
+      reader.readAsText(file);
+    });
+  }
+
+  function renderBackupScreen() {
+    const screen = el("main", { class: "screen screen-backup" });
+    screen.append(el("header", { class: "page-top" }, makeBackButton("list")));
+
+    const card = el("section", {
+      class: "backup-card",
+      "aria-labelledby": "backup-title"
+    });
+    card.append(
+      el("h1", {
+        class: "backup-title",
+        id: "backup-title",
+        text: "Backup & merge"
+      }),
+      el("p", {
+        class: "backup-copy",
+        text: "Move your training data to another phone and merge both histories. Nothing is written until you review the preview and apply."
+      })
+    );
+
+    const actions = el("div", { class: "backup-actions" });
+    const exportButton = el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Export backup"
+    });
+    const importButton = el("button", {
+      class: "btn btn-secondary",
+      type: "button",
+      text: "Import and merge"
+    });
+    const undoButton = el("button", {
+      class: "btn btn-secondary",
+      type: "button",
+      text: "Undo last merge"
+    });
+    const fileInput = el("input", {
+      type: "file",
+      accept: ".json,application/json",
+      class: "sr-only",
+      "aria-label": "Choose a Workout Tracker backup file"
+    });
+    actions.append(exportButton, importButton, undoButton, fileInput);
+    card.append(actions);
+    screen.append(card);
+
+    const statusHost = el("div", {
+      class: "backup-status",
+      role: "status",
+      "aria-live": "polite"
+    });
+    const resultHost = el("div", { class: "backup-results" });
+    const undoHost = el("div", { class: "backup-undo" });
+    const mappingHost = el("div", { class: "backup-mapping" });
+    const previewHost = el("div", { class: "backup-preview" });
+    screen.append(statusHost, resultHost, undoHost, mappingHost, previewHost);
+
+    let importedData = null;
+    let nameMap = {};
+    let clashChoices = {};
+    let currentPreview = null;
+
+    const updateUndoState = () => {
+      undoButton.disabled = readBackupSnapshot() === null;
+    };
+    updateUndoState();
+
+    const showStatus = (message, isError = false) => {
+      statusHost.replaceChildren();
+      if (!message) return;
+      statusHost.append(
+        el("p", {
+          class: `backup-message${isError ? " is-error" : ""}`,
+          text: message
+        })
+      );
+    };
+
+    const clearPreview = () => {
+      importedData = null;
+      nameMap = {};
+      clashChoices = {};
+      currentPreview = null;
+      mappingHost.replaceChildren();
+      previewHost.replaceChildren();
+    };
+
+    const showResult = (message) => {
+      resultHost.replaceChildren();
+      const resultCard = el("section", { class: "backup-card" });
+      resultCard.append(
+        el("h2", { class: "backup-section-title", text: "Merge result" }),
+        el("p", { class: "backup-copy", text: message })
+      );
+      resultHost.append(resultCard);
+    };
+
+    const applyMerge = () => {
+      if (!currentPreview || currentPreview.nothingNew) return;
+      const snapshot = {
+        sessions: cloneJson(sessions),
+        programs: cloneJson(programs),
+        notes: cloneJson(readNotes())
+      };
+      if (!writeJson(STORAGE_KEYS.backupBeforeMerge, snapshot)) {
+        showStatus("Could not save the undo snapshot. Storage may be full.", true);
+        return;
+      }
+      updateUndoState();
+      const sessionsSaved = writeJson(
+        STORAGE_KEYS.sessions,
+        currentPreview.sessions
+      );
+      const programsSaved = writeJson(
+        STORAGE_KEYS.programs,
+        currentPreview.programs
+      );
+      const notesSaved = writeNotes(currentPreview.notes);
+      if (!sessionsSaved || !programsSaved || !notesSaved) {
+        showStatus(
+          "The merge could not be saved completely. Storage may be full. Use Undo last merge to restore the previous data.",
+          true
+        );
+        return;
+      }
+      const summary = currentPreview;
+      sessions = summary.sessions;
+      programs = summary.programs;
+      clearPreview();
+      showStatus("");
+      showResult(
+        `Added ${summary.addedSessions} sessions, resolved ${summary.clashCount} clashes, merged ${summary.notesChanged} notes, added ${summary.programsAdded} programs`
+      );
+      updateUndoState();
+    };
+
+    const renderMapping = () => {
+      mappingHost.replaceChildren();
+      if (!importedData) return;
+      const names = importedOnlyExerciseNames(importedData);
+      if (names.length === 0) return;
+      const card = el("section", { class: "backup-card" });
+      card.append(
+        el("h2", { class: "backup-section-title", text: "Exercise names" }),
+        el("p", {
+          class: "backup-copy",
+          text: "These names appear only in the imported file. Map them to an existing name if they are a rename."
+        })
+      );
+      const localNames = localExerciseNames();
+      names.forEach((name) => {
+        const row = el("div", { class: "merge-mapping-row" });
+        row.append(el("span", { class: "merge-mapping-name", text: name }));
+        const select = el("select", {
+          class: "merge-select",
+          "aria-label": `Mapping for ${name}`
+        });
+        select.append(el("option", { value: "", text: "Keep as is" }));
+        localNames.forEach((localName) => {
+          select.append(
+            el("option", {
+              value: localName,
+              text: `Map to ${localName}`
+            })
+          );
+        });
+        select.addEventListener("change", () => {
+          if (select.value) nameMap[name] = select.value;
+          else delete nameMap[name];
+          renderPreview();
+        });
+        row.append(select);
+        card.append(row);
+      });
+      mappingHost.append(card);
+    };
+
+    const createMergeVersion = (label, list) => {
+      const block = el("div", { class: "merge-version" });
+      block.append(el("p", { class: "merge-version-label", text: label }));
+      list.forEach((session) => {
+        block.append(
+          el("p", {
+            class: "merge-version-line",
+            text: formatSessionSummary(session)
+          })
+        );
+      });
+      return block;
+    };
+
+    const renderPreview = () => {
+      if (!importedData) return;
+      currentPreview = computeMergePreview(importedData, nameMap, clashChoices);
+      previewHost.replaceChildren();
+      if (currentPreview.nothingNew) {
+        const emptyCard = el("section", { class: "backup-card" });
+        emptyCard.append(
+          el("h2", { class: "backup-section-title", text: "Preview" }),
+          el("p", { class: "backup-copy", text: "Nothing new to merge" })
+        );
+        previewHost.append(emptyCard);
+        return;
+      }
+
+      const previewCard = el("section", { class: "backup-card" });
+      previewCard.append(
+        el("h2", { class: "backup-section-title", text: "Preview" })
+      );
+      const summary = el("div", { class: "backup-summary" });
+      summary.append(
+        el("p", {
+          text: `${currentPreview.addedSessions} ${pluralize(currentPreview.addedSessions, "session")} will be added`
+        }),
+        el("p", {
+          text: `${currentPreview.identicalSessions} identical ${pluralize(currentPreview.identicalSessions, "session")} skipped`
+        })
+      );
+      if (currentPreview.clashCount > 0) {
+        summary.append(
+          el("p", {
+            text: `${currentPreview.clashCount} ${pluralize(currentPreview.clashCount, "clash", "clashes")} ${currentPreview.clashCount === 1 ? "needs" : "need"} a decision`
+          })
+        );
+      }
+      if (currentPreview.notesChanged > 0) {
+        summary.append(
+          el("p", {
+            text: `${currentPreview.notesChanged} ${pluralize(currentPreview.notesChanged, "note")} will be merged`
+          })
+        );
+      }
+      if (currentPreview.programsAdded > 0) {
+        summary.append(
+          el("p", {
+            text: `${currentPreview.programsAdded} ${pluralize(currentPreview.programsAdded, "program")} will be added`
+          })
+        );
+      }
+      if (currentPreview.programItemsAdded > 0) {
+        summary.append(
+          el("p", {
+            text: `${currentPreview.programItemsAdded} ${pluralize(currentPreview.programItemsAdded, "exercise")} will be appended to existing programs`
+          })
+        );
+      }
+      previewCard.append(summary);
+
+      currentPreview.clashGroups.forEach((group) => {
+        const clash = el("div", { class: "merge-clash" });
+        clash.append(
+          el("h3", {
+            class: "merge-clash-date",
+            text: formatFullDateForLabel(group.date)
+          })
+        );
+        clash.append(createMergeVersion("This phone", group.localSessions));
+        clash.append(createMergeVersion("Imported", group.importedSessions));
+        const choices = el("div", { class: "merge-choices" });
+        [
+          ["phone", "Keep this phone"],
+          ["imported", "Keep imported"],
+          ["both", "Keep both"]
+        ].forEach(([value, label]) => {
+          const button = el("button", {
+            class: `merge-choice${group.choice === value ? " is-selected" : ""}`,
+            type: "button",
+            text: label,
+            "aria-pressed": group.choice === value ? "true" : "false"
+          });
+          button.addEventListener("click", () => {
+            clashChoices[group.date] = value;
+            renderPreview();
+          });
+          choices.append(button);
+        });
+        clash.append(choices);
+        previewCard.append(clash);
+      });
+
+      const actionsRow = el("div", { class: "backup-apply" });
+      const applyButton = el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Apply merge"
+      });
+      const cancelButton = el("button", {
+        class: "btn btn-secondary",
+        type: "button",
+        text: "Cancel"
+      });
+      applyButton.addEventListener("click", applyMerge);
+      cancelButton.addEventListener("click", () => {
+        clearPreview();
+        showStatus("Merge cancelled. Nothing was changed.");
+      });
+      actionsRow.append(cancelButton, applyButton);
+      previewCard.append(actionsRow);
+      previewHost.append(previewCard);
+    };
+
+    const handleImportFile = async (file) => {
+      if (!file) return;
+      showStatus("");
+      resultHost.replaceChildren();
+      undoHost.replaceChildren();
+      clearPreview();
+      if (file.size > BACKUP_MAX_BYTES) {
+        showStatus("Backup file is too large. The limit is 5 MB.", true);
+        return;
+      }
+      let text;
+      try {
+        text = await readBackupFileText(file);
+      } catch (error) {
+        showStatus("The backup file could not be read.", true);
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        showStatus("This file is not valid JSON.", true);
+        return;
+      }
+      const normalized = normalizeBackupUpload(parsed);
+      if (normalized.error) {
+        showStatus(normalized.error, true);
+        return;
+      }
+      const backup = normalized.backup;
+      if (!backup.migrations.importV1 || !backup.migrations.barFixV1) {
+        showStatus(
+          "Update the app on the other phone, open it once, then export again.",
+          true
+        );
+        return;
+      }
+      importedData = backup;
+      nameMap = {};
+      clashChoices = {};
+      renderMapping();
+      renderPreview();
+    };
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      handleImportFile(file).catch(() => {
+        showStatus("The backup could not be imported.", true);
+      });
+    });
+    importButton.addEventListener("click", () => fileInput.click());
+
+    exportButton.addEventListener("click", async () => {
+      try {
+        const message = await exportBackupFile();
+        if (message) showStatus(message);
+      } catch (error) {
+        showStatus("The backup could not be exported.", true);
+      }
+    });
+
+    undoButton.addEventListener("click", () => {
+      undoHost.replaceChildren();
+      const snapshot = readBackupSnapshot();
+      if (!snapshot) {
+        updateUndoState();
+        return;
+      }
+      const undoCard = el("section", { class: "backup-card" });
+      undoCard.append(
+        el("h2", { class: "backup-section-title", text: "Undo last merge" }),
+        el("p", {
+          class: "backup-copy",
+          text: "Restore the sessions, programs and notes from before the last merge? This clears the undo snapshot."
+        })
+      );
+      const actionsRow = el("div", { class: "backup-apply" });
+      const cancelButton = el("button", {
+        class: "btn btn-secondary",
+        type: "button",
+        text: "Cancel"
+      });
+      const restoreButton = el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Restore backup"
+      });
+      cancelButton.addEventListener("click", () => undoHost.replaceChildren());
+      restoreButton.addEventListener("click", () => {
+        const current = readBackupSnapshot();
+        if (!current) {
+          undoHost.replaceChildren();
+          updateUndoState();
+          return;
+        }
+        const sessionsSaved = writeJson(STORAGE_KEYS.sessions, current.sessions);
+        const programsSaved = writeJson(STORAGE_KEYS.programs, current.programs);
+        const notesSaved = writeNotes(current.notes);
+        if (!sessionsSaved || !programsSaved || !notesSaved) {
+          showStatus("The undo could not be saved. Storage may be full.", true);
+          return;
+        }
+        sessions = cloneJson(current.sessions);
+        programs = cloneJson(current.programs);
+        removeStorage(STORAGE_KEYS.backupBeforeMerge);
+        undoHost.replaceChildren();
+        clearPreview();
+        showStatus("");
+        showResult("Last merge undone.");
+        updateUndoState();
+      });
+      actionsRow.append(cancelButton, restoreButton);
+      undoCard.append(actionsRow);
+      undoHost.append(undoCard);
+    });
+
     return screen;
   }
 

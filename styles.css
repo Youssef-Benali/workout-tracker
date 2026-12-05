@@ -194,7 +194,8 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .screen-list,
 .screen-calendar,
-.screen-progress {
+.screen-progress,
+.screen-backup {
   overflow-x: clip;
 }
 
@@ -1916,6 +1917,222 @@ input[type="number"]::-webkit-inner-spin-button {
   line-height: 1.4;
 }
 
+/* Backup & merge -------------------------------------------------------- */
+
+.screen-backup {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 36px);
+}
+
+.backup-card {
+  width: 100%;
+  margin-bottom: 16px;
+  padding: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--card-radius);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+.backup-card:last-child {
+  margin-bottom: 0;
+}
+
+.backup-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.backup-copy {
+  margin: 8px 0 0;
+  color: var(--mute);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.backup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.backup-actions .btn {
+  width: 100%;
+}
+
+.backup-status:empty,
+.backup-results:empty,
+.backup-undo:empty,
+.backup-mapping:empty,
+.backup-preview:empty {
+  display: none;
+}
+
+.backup-message {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.backup-message.is-error {
+  border-color: var(--acc);
+  color: var(--acc);
+}
+
+.backup-section-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.backup-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.backup-summary p {
+  margin: 0;
+  color: var(--mute);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.merge-clash {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.merge-clash-date {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.merge-version {
+  margin-top: 8px;
+}
+
+.merge-version-label {
+  margin: 0 0 2px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.merge-version-line {
+  margin: 2px 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.merge-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.merge-choice {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.merge-choice.is-selected {
+  border-color: var(--acc);
+  background: var(--acc-soft);
+}
+
+.merge-choice:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.merge-mapping-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.merge-mapping-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.merge-mapping-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.merge-select {
+  flex: 1 0 190px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.merge-select:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.backup-apply {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.backup-apply .btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 14px;
+}
+
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes screen-in {
@@ -1990,6 +2207,14 @@ input[type="number"]::-webkit-inner-spin-button {
 
   .progress-card {
     padding: 16px;
+  }
+
+  .backup-card {
+    padding: 16px;
+  }
+
+  .merge-select {
+    flex-basis: 100%;
   }
 
   .progress-row {
