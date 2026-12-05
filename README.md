@@ -5,6 +5,10 @@ sets and reps with an automatic rest timer, and see your training fill in on a
 calendar and progress card. Built as plain HTML, CSS and JavaScript — no build
 step, no framework and no runtime dependencies.
 
+- **Repository:** https://github.com/Youssef-Benali/workout-tracker
+- **Live app:** https://youssef-benali.github.io/workout-tracker/
+- **Complete handoff report:** [PROJECT_REPORT.md](PROJECT_REPORT.md)
+
 ![Active workout screen](tests/screenshots/light/04-workout-active.png)
 
 ## What it does
@@ -118,6 +122,7 @@ colour schemes to `tests/screenshots/`.
 | `icons/` | Generated 192, 512 and maskable 512 PNGs |
 | `scripts/generate_icons.py` | Reproducible icon generation with Pillow |
 | `tests/` | Playwright verification and reviewed screenshots |
+| `PROJECT_REPORT.md` | Complete architecture, data and handoff report |
 | `TODO.md` | Milestone checklist |
 | `ASSUMPTIONS.md` | Decisions made where the brief leaves room |
 
