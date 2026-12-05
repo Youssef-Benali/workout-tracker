@@ -3198,14 +3198,17 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v8"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v9"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v8";/);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v9";/);
+    assert.ok(appSource.includes('{ version: "v9",'));
+    await page.getByRole("button", { name: "Version v9", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 9);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);

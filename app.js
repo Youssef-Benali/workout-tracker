@@ -25,6 +25,19 @@
     notes: "notes",
     backupBeforeMerge: "backupBeforeMerge"
   });
+  // Newest first. The first entry is the version shown on the Programs screen;
+  // keep it in step with CACHE_VERSION in sw.js.
+  const CHANGELOG = Object.freeze([
+    { version: "v9", date: "5 Dec 2026", text: "Version number and changelog on the Programs screen." },
+    { version: "v8", date: "5 Dec 2026", text: "Safer workout replacement and merge undo, plus fixes for dates, renames, notes, Back and updates." },
+    { version: "v7", date: "5 Dec 2026", text: "Backup and merge between phones." },
+    { version: "v6", date: "24 Nov 2026", text: "Edit the weight and reps of every set." },
+    { version: "v5", date: "19 Nov 2026", text: "Edit exercises directly in the calendar and Progress." },
+    { version: "v4", date: "19 Nov 2026", text: "Bar weight added to imported Bench and Squat sets." },
+    { version: "v3", date: "19 Nov 2026", text: "November 2026 workout history imported." },
+    { version: "v2", date: "19 Nov 2026", text: "Daily notes in the calendar." },
+    { version: "v1", date: "19 Nov 2026", text: "Programs, workouts, rest timer, calendar and progress." }
+  ]);
   const BACKUP_FORMAT = "workout-tracker-backup";
   const BACKUP_VERSION = 1;
   const BACKUP_MAX_BYTES = 5 * 1024 * 1024;
@@ -1382,8 +1395,42 @@
       navigate("program");
     });
 
-    screen.append(header, list, addButton);
+    screen.append(header, list, addButton, createChangelog());
     return screen;
+  }
+
+  function createChangelog() {
+    const bodyId = makeId("changelog");
+    const toggle = el("button", {
+      class: "version-toggle",
+      type: "button",
+      text: `Version ${CHANGELOG[0].version}`,
+      "aria-expanded": "false",
+      "aria-controls": bodyId
+    });
+    const body = el(
+      "div",
+      { class: "changelog", id: bodyId, hidden: true },
+      el("h2", { class: "changelog-title", text: "Changelog" }),
+      el(
+        "ul",
+        { class: "changelog-list" },
+        ...CHANGELOG.map((entry) =>
+          el(
+            "li",
+            {},
+            el("span", { class: "changelog-version", text: `${entry.version} · ${entry.date}` }),
+            el("span", { text: entry.text })
+          )
+        )
+      )
+    );
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", body.hidden ? "false" : "true");
+      if (!body.hidden) body.scrollIntoView({ block: "nearest" });
+    });
+    return el("footer", { class: "app-version" }, toggle, body);
   }
 
   /* -----------------------------------------------------------------------

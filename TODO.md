@@ -84,4 +84,8 @@
 - [x] Cache bumped to `wt-v8`
 - [ ] Push and verify the live `sw.js`
 
+## M16 — Version and changelog
+- [x] Version label with foldable changelog on Programs
+- [x] Cache bumped to `wt-v9`
+
 Push and deployment status: `origin` is https://github.com/Youssef-Benali/workout-tracker.git, `main` tracks `origin/main`, and the `wt-v7` release commit is pushed. GitHub Pages serves the app at https://youssef-benali.github.io/workout-tracker/; the deployed `sw.js` reports `wt-v7`.
