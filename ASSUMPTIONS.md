@@ -42,7 +42,7 @@ The product brief is the source of truth. Where it leaves a detail open, this fi
 
 ## Calendar and progress
 
-- An unfinished workout is counted on today's date as an in-progress session, matching the brief's "Today, in progress" requirement. It contributes a trained marker and a folded session card, but is not included in Progress until finished.
+- An unfinished workout is counted on its start date as an in-progress session, and is saved on that date. It contributes a trained marker and a folded session card, but is not included in Progress until finished.
 - When the calendar is opened, the latest trained day is selected, otherwise today. Navigating to a month without a visible selection chooses that month's latest trained day, otherwise the first of the month.
 - The Progress metric is the best logged set weight for weighted exercises. If every logged weight for an exercise is zero, the metric is total reps for each session. An exercise is shown once it has logged sets in at least two sessions.
 - "Best set" is the greatest weight in the session, not the average.
@@ -53,7 +53,7 @@ The product brief is the source of truth. Where it leaves a detail open, this fi
 
 - Every saved calendar session exercise row and Progress row opens an editor directly beneath the tapped row. In-progress workout cards stay read-only because they are not saved sessions.
 - Every set in a saved session gets one weight input in kilograms and one reps input. Empty weight and empty reps are stored as 0. "Body weight" is only the row label shown for a zero/exercise weight; it never disables the weight inputs. An exercise with no sets shows one empty set row, and a set is created from it when weight or reps is entered. A new set uses the existing `{ w, r, t: "00:00" }` schema; existing timestamps and other exercises are preserved. Weight and reps edits change only that session.
-- Renaming updates every past session and every program item with the exact old name. An empty name shows "Name required"; a name already present in the same calendar session shows "Name already used" and saves nothing. From Progress the duplicate check covers every session that contains the old name.
+- Renaming updates every past session, program item and the active workout, ignoring case and outer spaces. An empty name shows "Name required"; a rename that would put the same name twice in any session, program or the active workout shows "Name already used" and saves nothing.
 - Only one editor is open at a time. Done saves, re-renders and keeps that session card open, Enter saves, Escape and Cancel close without saving, and tapping the row again closes it.
 
 ## Backup and merge
@@ -62,10 +62,10 @@ The product brief is the source of truth. Where it leaves a detail open, this fi
 - Export uses `navigator.share({ files })` when the browser can share files, with a normal Blob download as the fallback. The filename uses the phone's local date.
 - Imported files are validated for format, version, migration booleans and the exact session/program/note shapes before anything is shown. The file is capped at 5 MB and all imported strings are clamped to the app's existing limits. `importV1` or `barFixV1` being false blocks the import with "Update the app on the other phone, open it once, then export again."
 - Sessions are merged by date. Identical means the same date and the same program name, exercises and sets (ids are ignored). New dates are added. A date with different content is a clash with a default "Keep this phone" choice. Because the schema allows more than one session on a date, "Keep both" keeps the local session and adds the imported one; "Keep imported" replaces the local sessions on that date. Added sessions get a new id only when theirs would collide, and the merged list is sorted by date.
-- Same-date notes are combined as this phone's note, a blank line, then the imported note. Re-importing a file whose note is already the suffix of the merged note is a no-op, which keeps the merge idempotent.
+- Same-date notes are combined as this phone's note, a blank line, then the imported note. If one note already contains the other as whole paragraphs, the longer one is kept, so two-way merges do not repeat text.
 - Programs merge by exact program name. Existing programs keep their ids, order and items; imported exercises missing from a same-name program are appended in imported order. New programs are added.
 - Exercise names that exist only in the imported file are listed with a per-name mapping selector. Mapping applies to imported sessions and programs before the merge; local data is never renamed by a mapping.
-- The undo snapshot is `backupBeforeMerge = { sessions, programs, notes }`, written before the merged data and overwritten on every Apply. Undo restores those three stores exactly and then deletes the snapshot. Nothing else, including `importV1`/`barFixV1`, is changed by Apply or Undo.
+- The undo snapshot is `backupBeforeMerge = { sessions, programs, notes }`, written before the merged data and overwritten on every Apply. Undo restores those three stores, keeps sessions logged and notes changed after the merge, and then deletes the snapshot. Nothing else, including `importV1`/`barFixV1`, is changed by Apply or Undo.
 - The merge preview and Apply are the only write path; choosing a file, mapping names or changing clash choices writes nothing.
 
 ## Visual and accessibility details
@@ -75,3 +75,10 @@ The product brief is the source of truth. Where it leaves a detail open, this fi
 - The app limits itself to a 420 px content column. At the narrow 360 px verification width, outer and calendar padding tighten slightly so every calendar cell still meets the 44 px touch-target requirement.
 - Reduced-motion preferences disable non-essential animation, including the set pop and screen transitions.
 - No modal native dialogs are used anywhere.
+
+## wt-v8 safeguards
+
+- Starting a workout over an active one with logged sets needs an inline confirmation.
+- Import limits are 80 characters for exercise names and 100,000 for notes.
+- Unparseable programs, sessions or notes are copied to `<key>.unreadable` before the app can overwrite them, and an error line is shown.
+- The service worker precaches with `cache: "reload"`.

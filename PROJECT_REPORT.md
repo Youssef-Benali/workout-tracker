@@ -10,6 +10,21 @@ This document is the primary handoff for an AI or developer continuing the proje
 
 ---
 
+## wt-v8 update (2026-12-05, committed locally, not pushed)
+
+This section overrides anything older below. Cache is `wt-v8` (next: `wt-v9`); the live app is still `wt-v7` until pushed. Tests: 44 scenarios, 44/44 passed in a cloud copy with the Google Fonts links removed and a different Chromium build.
+
+- Replacing an active workout with logged sets asks for confirmation.
+- Workouts are saved and shown on their start date.
+- Renames ignore case, cover the active workout, and block duplicates in any session or program.
+- Undo keeps later sessions and notes (`backupBeforeMerge.merged` records the merge result).
+- Notes merge by paragraph containment; limits are now 80 (exercise name) and 100,000 (note).
+- The editor remembers its program in `history.state.programId`.
+- Unparseable data is copied to `<key>.unreadable`.
+- The service worker precaches with `cache: "reload"`.
+
+---
+
 ## 1. Repository and deployment
 
 | Item | Value |

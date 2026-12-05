@@ -79,4 +79,9 @@
 - [x] Snapshot, merged apply, idempotency and undo
 - [x] Cache bumped to `wt-v7`
 
+## M15 — Bug fixes
+- [x] Fix the 12 review findings, with tests (44/44)
+- [x] Cache bumped to `wt-v8`
+- [ ] Push and verify the live `sw.js`
+
 Push and deployment status: `origin` is https://github.com/Youssef-Benali/workout-tracker.git, `main` tracks `origin/main`, and the `wt-v7` release commit is pushed. GitHub Pages serves the app at https://youssef-benali.github.io/workout-tracker/; the deployed `sw.js` reports `wt-v7`.

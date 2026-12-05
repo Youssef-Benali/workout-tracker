@@ -103,6 +103,8 @@
      Small utilities
      ----------------------------------------------------------------------- */
 
+  const NOTE_MAX_LENGTH = 100000;
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
   }
@@ -841,7 +843,33 @@
     };
   }
 
+  let unreadableData = false;
+
+  // Copies a value that cannot be parsed to a side key before the app can
+  // overwrite it. An earlier copy is never replaced.
+  function preserveUnreadable(key, isExpected) {
+    const raw = readStorage(key);
+    if (raw === null || isExpected(parseJson(raw, null))) return;
+    let copyKey = `${key}.unreadable`;
+    for (let index = 2; ; index += 1) {
+      const existing = readStorage(copyKey);
+      if (existing === raw) break;
+      if (existing === null) {
+        writeStorage(copyKey, raw);
+        break;
+      }
+      copyKey = `${key}.unreadable-${index}`;
+    }
+    unreadableData = true;
+  }
+
   function loadData() {
+    preserveUnreadable(STORAGE_KEYS.programs, Array.isArray);
+    preserveUnreadable(STORAGE_KEYS.sessions, Array.isArray);
+    preserveUnreadable(
+      STORAGE_KEYS.notes,
+      (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value)
+    );
     const storedPrograms = readStorage(STORAGE_KEYS.programs);
     if (storedPrograms === null) {
       programs = createSeedPrograms();
@@ -1105,7 +1133,12 @@
     }
     const hash = `#${route}`;
     try {
-      history.replaceState(navigationState(route, 0), "", hash);
+      const programId = history.state ? history.state.programId : undefined;
+      history.replaceState(
+        { ...navigationState(route, 0), programId },
+        "",
+        hash
+      );
     } catch (error) {
       window.location.hash = route;
     }
@@ -1164,6 +1197,27 @@
     });
   }
 
+  function rememberEditorProgram() {
+    if (!editor) return;
+    try {
+      history.replaceState(
+        { ...history.state, programId: editor.id },
+        "",
+        window.location.hash
+      );
+    } catch (error) {
+      // Without history state the editor falls back to the first program.
+    }
+  }
+
+  function restoreEditor() {
+    const remembered = history.state ? history.state.programId : undefined;
+    if (remembered === null) return createNewEditor();
+    const program =
+      programs.find((entry) => entry.id === remembered) || programs[0];
+    return program ? cloneProgramIntoEditor(program) : createNewEditor();
+  }
+
   function renderRoute() {
     stopTimerInterval();
     clearDialTap();
@@ -1189,9 +1243,7 @@
     }
 
     if (nextView === "program" && !editor) {
-      editor = programs.length
-        ? cloneProgramIntoEditor(programs[0])
-        : createNewEditor();
+      editor = restoreEditor();
     }
 
     if (nextView === "log" && previousView !== "log") {
@@ -1204,6 +1256,7 @@
     }
 
     currentView = nextView;
+    if (nextView === "program") rememberEditorProgram();
 
     let screen;
     switch (nextView) {
@@ -1228,6 +1281,15 @@
         break;
     }
 
+    if (unreadableData) {
+      screen.prepend(
+        el("p", {
+          class: "backup-message is-error",
+          role: "alert",
+          text: "Some saved data could not be read. An untouched copy was kept in this browser; do not clear site data."
+        })
+      );
+    }
     appEl.replaceChildren(screen);
     pendingExpandedSessionId = null;
     document.title = `${VIEW_TITLES[nextView] || APP_NAME} — ${APP_NAME}`;
@@ -1635,6 +1697,7 @@
     }
 
     persistPrograms();
+    rememberEditorProgram();
     editor.originalSignature = programSignature(editor.title, editor.items);
     editor.backWasAvailable = programs.length > 0;
 
@@ -1656,11 +1719,52 @@
       sets: clampInt(item.sets, 1, 6),
       sourceIndex: index
     }));
-    startWorkout({
-      programId: editor.id,
-      title,
-      items
+    const source = { programId: editor.id, title, items };
+    const logged = countActiveLoggedSets();
+    if (logged > 0) {
+      showReplaceWorkoutConfirm(source, logged);
+      return;
+    }
+    startWorkout(source);
+  }
+
+  function countActiveLoggedSets() {
+    if (!activeWorkout) return 0;
+    return activeWorkout.exercises.reduce(
+      (total, exercise) => total + exercise.done.filter(Boolean).length,
+      0
+    );
+  }
+
+  function showReplaceWorkoutConfirm(source, logged) {
+    if (!editorUi) return;
+    const existing = editorUi.screen.querySelector(".replace-confirm");
+    if (existing) existing.remove();
+    const cancelButton = el("button", {
+      class: "btn btn-secondary",
+      type: "button",
+      text: "Cancel"
     });
+    const replaceButton = el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Discard and start"
+    });
+    const card = el(
+      "section",
+      { class: "backup-card replace-confirm", role: "alert" },
+      el("h2", { class: "backup-section-title", text: "Replace active workout?" }),
+      el("p", {
+        class: "backup-copy",
+        text: `${activeWorkout.title} is still in progress. Starting a new workout discards ${logged} logged ${pluralize(logged, "set")}.`
+      }),
+      el("div", { class: "backup-apply" }, cancelButton, replaceButton)
+    );
+    cancelButton.addEventListener("click", () => card.remove());
+    replaceButton.addEventListener("click", () => startWorkout(source));
+    editorUi.screen.querySelector(".editor-bottom").before(card);
+    card.scrollIntoView({ block: "nearest" });
+    cancelButton.focus();
   }
 
   function beginRowDrag(event, handle, row) {
@@ -2393,7 +2497,7 @@
       }));
       sessions.push({
         id: makeId("session"),
-        date: todayLocalDate(),
+        date: activeWorkout.date,
         title: normalizedTitle(activeWorkout.title),
         exercises: sessionExercises
       });
@@ -2702,7 +2806,7 @@
     if (!activeWorkout) return null;
     return {
       id: `active-${activeWorkout.id}`,
-      date: todayLocalDate(),
+      date: activeWorkout.date,
       title: normalizedTitle(activeWorkout.title),
       exercises: activeWorkout.exercises.map((exercise) => ({
         n: exercise.n,
@@ -2994,29 +3098,38 @@
     if (nameInput) nameInput.focus();
   }
 
+  // Matches the grouping used by Progress: case and outer spaces are ignored.
+  function exerciseKey(name) {
+    return String(name ?? "").trim().toLowerCase();
+  }
+
   function renameExerciseEverywhere(oldName, newName) {
-    sessions.forEach((session) => {
-      session.exercises.forEach((exercise) => {
-        if (exercise.n === oldName) exercise.n = newName;
-      });
-    });
-    programs.forEach((program) => {
-      program.items.forEach((item) => {
-        if (item.n === oldName) item.n = newName;
-      });
-    });
+    const oldKey = exerciseKey(oldName);
+    const rename = (entry) => {
+      if (exerciseKey(entry.n) === oldKey) entry.n = newName;
+    };
+    sessions.forEach((session) => session.exercises.forEach(rename));
+    programs.forEach((program) => program.items.forEach(rename));
+    if (activeWorkout) {
+      activeWorkout.exercises.forEach(rename);
+      persistActive();
+    }
     persistSessions();
     persistPrograms();
   }
 
-  function renameConflictsInSessions(oldName, newName) {
-    return sessions.some((session) => {
-      const hasOldName = session.exercises.some(
-        (exercise) => exercise.n === oldName
-      );
-      if (!hasOldName) return false;
-      return session.exercises.some((exercise) => exercise.n === newName);
-    });
+  function renameConflicts(oldName, newName) {
+    const oldKey = exerciseKey(oldName);
+    const newKey = exerciseKey(newName);
+    if (oldKey === newKey) return false;
+    const clashes = (entries) =>
+      entries.some((entry) => exerciseKey(entry.n) === oldKey) &&
+      entries.some((entry) => exerciseKey(entry.n) === newKey);
+    return (
+      sessions.some((session) => clashes(session.exercises)) ||
+      programs.some((program) => clashes(program.items)) ||
+      Boolean(activeWorkout && clashes(activeWorkout.exercises))
+    );
   }
 
   function createInlineExerciseEditor(options) {
@@ -3033,7 +3146,7 @@
       "aria-label": "Exercise name",
       autocomplete: "off",
       spellcheck: "false",
-      maxlength: "70"
+      maxlength: "80"
     });
     editor.append(nameInput);
 
@@ -3177,9 +3290,12 @@
         if (newName !== oldName) {
           const duplicate = session.exercises.some(
             (entry, index) =>
-              index !== exerciseIndex && String(entry.n).trim() === newName
+              index !== exerciseIndex &&
+              exerciseKey(entry.n) === exerciseKey(newName)
           );
-          if (duplicate) return "Name already used";
+          if (duplicate || renameConflicts(oldName, newName)) {
+            return "Name already used";
+          }
         }
         if (existingSets.length === 0) {
           const firstSet = setValues[0];
@@ -3216,7 +3332,7 @@
       sets: null,
       onSave: (newName) => {
         if (newName === entry.name) return null;
-        if (renameConflictsInSessions(entry.name, newName)) {
+        if (renameConflicts(entry.name, newName)) {
           return "Name already used";
         }
         renameExerciseEverywhere(entry.name, newName);
@@ -3243,7 +3359,10 @@
       meta.append(
         el("span", {
           class: "session-status",
-          text: "Today, in progress"
+          text:
+            session.date === todayLocalDate()
+              ? "Today, in progress"
+              : `${formatSessionDate(session.date)}, in progress`
         })
       );
     } else {
@@ -3395,6 +3514,7 @@
     const textarea = el("textarea", {
       class: "note-input",
       rows: "3",
+      maxlength: String(NOTE_MAX_LENGTH),
       placeholder: "How did you feel about your training today? Was it great?",
       "aria-label": `Note for ${formatFullDateForLabel(dateString)}`,
       spellcheck: "true"
@@ -3616,8 +3736,8 @@
     programs: 200,
     programItems: 200,
     notes: 5000,
-    noteLength: 10000,
-    nameLength: 70,
+    noteLength: NOTE_MAX_LENGTH,
+    nameLength: 80,
     titleLength: 80,
     idLength: 120
   });
@@ -3643,6 +3763,50 @@
       return null;
     }
     return value;
+  }
+
+  // Restores the pre-merge data while keeping sessions logged and notes
+  // written after the merge. Older snapshots have no record of the merge.
+  function buildUndoState(snapshot) {
+    const restoredSessions = cloneJson(snapshot.sessions);
+    const restoredNotes = cloneJson(snapshot.notes);
+    const merged = snapshot.merged;
+    let keptSessions = 0;
+    let keptNotes = 0;
+    if (merged && Array.isArray(merged.sessionIds) && merged.notes) {
+      const known = new Set(
+        merged.sessionIds.concat(restoredSessions.map((session) => session.id))
+      );
+      sessions.forEach((session) => {
+        if (known.has(session.id)) return;
+        restoredSessions.push(cloneJson(session));
+        keptSessions += 1;
+      });
+      restoredSessions.sort((a, b) => a.date.localeCompare(b.date));
+      const current = readNotes();
+      const dates = new Set([...Object.keys(current), ...Object.keys(merged.notes)]);
+      dates.forEach((date) => {
+        if (current[date] === merged.notes[date]) return;
+        if (current[date] === undefined) delete restoredNotes[date];
+        else restoredNotes[date] = current[date];
+        keptNotes += 1;
+      });
+    }
+    return {
+      sessions: restoredSessions,
+      programs: cloneJson(snapshot.programs),
+      notes: restoredNotes,
+      tracked: Boolean(merged),
+      keptSessions,
+      keptNotes
+    };
+  }
+
+  function describeUndo(state) {
+    if (!state.tracked) {
+      return "Restore the sessions, programs and notes from before the last merge? Everything logged or edited since then will be lost. This clears the undo snapshot.";
+    }
+    return `Restore the data from before the last merge? Kept: ${state.keptSessions} ${pluralize(state.keptSessions, "session")} logged and ${state.keptNotes} ${pluralize(state.keptNotes, "note")} changed since then. Other edits to sessions and programs made since the merge will be lost. This clears the undo snapshot.`;
   }
 
   function normalizeBackupUpload(parsed) {
@@ -3929,6 +4093,11 @@
     return copy;
   }
 
+  // True when every paragraph block of `part` already sits inside `whole`.
+  function noteContains(whole, part) {
+    return `\n\n${whole}\n\n`.includes(`\n\n${part}\n\n`);
+  }
+
   function computeMergePreview(importedInput, nameMap, clashChoices) {
     const imported = applyExerciseNameMap(importedInput, nameMap);
     const localByDate = groupSessionsByDate(sessions);
@@ -4007,8 +4176,10 @@
       }
       const localText = mergedNotes[date];
       if (localText === importedText) return;
-      if (localText.endsWith(`\n\n${importedText}`)) return;
-      mergedNotes[date] = `${localText}\n\n${importedText}`;
+      if (noteContains(localText, importedText)) return;
+      mergedNotes[date] = noteContains(importedText, localText)
+        ? importedText
+        : `${localText}\n\n${importedText}`;
       notesChanged += 1;
     });
 
@@ -4236,6 +4407,10 @@
         sessions: cloneJson(sessions),
         programs: cloneJson(programs),
         notes: cloneJson(readNotes())
+      };
+      snapshot.merged = {
+        sessionIds: currentPreview.sessions.map((session) => session.id),
+        notes: currentPreview.notes
       };
       if (!writeJson(STORAGE_KEYS.backupBeforeMerge, snapshot)) {
         showStatus("Could not save the undo snapshot. Storage may be full.", true);
@@ -4508,7 +4683,7 @@
         el("h2", { class: "backup-section-title", text: "Undo last merge" }),
         el("p", {
           class: "backup-copy",
-          text: "Restore the sessions, programs and notes from before the last merge? This clears the undo snapshot."
+          text: describeUndo(buildUndoState(snapshot))
         })
       );
       const actionsRow = el("div", { class: "backup-apply" });
@@ -4524,12 +4699,13 @@
       });
       cancelButton.addEventListener("click", () => undoHost.replaceChildren());
       restoreButton.addEventListener("click", () => {
-        const current = readBackupSnapshot();
-        if (!current) {
+        const stored = readBackupSnapshot();
+        if (!stored) {
           undoHost.replaceChildren();
           updateUndoState();
           return;
         }
+        const current = buildUndoState(stored);
         const sessionsSaved = writeJson(STORAGE_KEYS.sessions, current.sessions);
         const programsSaved = writeJson(STORAGE_KEYS.programs, current.programs);
         const notesSaved = writeNotes(current.notes);

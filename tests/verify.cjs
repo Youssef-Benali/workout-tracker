@@ -2542,7 +2542,7 @@ async function main() {
           items: [{ n: "N".repeat(200), w: 70, sets: 3 }]
         }
       ],
-      notes: { "2026-12-02": "Z".repeat(20000) }
+      notes: { "2026-12-02": "Z".repeat(120000) }
     };
 
     await seedBackupData(page, local);
@@ -2557,13 +2557,13 @@ async function main() {
       (candidate) => candidate.date === "2026-12-02"
     );
     assert.equal(session.title.length, 80);
-    assert.equal(session.exercises[0].n.length, 70);
-    assert.equal(stores.notes["2026-12-02"].length, 10000);
+    assert.equal(session.exercises[0].n.length, 80);
+    assert.equal(stores.notes["2026-12-02"].length, 100000);
     const program = stores.programs.find(
       (candidate) => candidate.id === "imp-long-program"
     );
     assert.equal(program.title.length, 80);
-    assert.equal(program.items[0].n.length, 70);
+    assert.equal(program.items[0].n.length, 80);
   });
 
   await scenario("Screen Wake Lock is requested while active and released", async ({ page }) => {
@@ -3037,6 +3037,97 @@ async function main() {
      11. PWA shell and static safety checks
      --------------------------------------------------------------------- */
 
+  await scenario("Starting over an active workout asks first and Back keeps the program", async ({ page }) => {
+    await startUpperFromList(page);
+    await page.locator(".set-box").first().click();
+    await page.evaluate(() => { location.hash = "#list"; });
+    await page.waitForSelector(".screen-list");
+    await page.locator(".program-card").nth(1).click();
+    await page.getByRole("button", { name: "Start workout", exact: true }).click();
+    await page.waitForSelector(".replace-confirm");
+    assert.equal((await readStore(page, "wt.v1.active")).title, "Upper");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.locator(".replace-confirm").count(), 0);
+    await page.getByRole("button", { name: "Start workout", exact: true }).click();
+    await page.getByRole("button", { name: "Discard and start", exact: true }).click();
+    await page.waitForSelector(".screen-work-active");
+    assert.equal((await readStore(page, "wt.v1.active")).title, "Lower");
+    await page.goBack();
+    await page.waitForSelector(".screen-editor");
+    assert.equal(await page.locator(".editor-title").inputValue(), "Lower");
+  });
+
+  await scenario("A workout keeps its start date and follows renames", async ({ page }) => {
+    await startUpperFromList(page);
+    await page.locator(".set-box").first().click();
+    await page.evaluate(() => {
+      const active = JSON.parse(localStorage.getItem("wt.v1.active"));
+      active.date = "2026-01-02";
+      localStorage.setItem("wt.v1.active", JSON.stringify(active));
+      localStorage.setItem("wt.v1.sessions", JSON.stringify([
+        { id: "p1", date: "2025-12-01", title: "Upper", exercises: [{ n: "Bench", sets: [{ r: 5, w: 60, t: "09:00" }] }] },
+        { id: "p2", date: "2025-12-02", title: "Upper", exercises: [{ n: "bench", sets: [{ r: 5, w: 61, t: "09:00" }] }] }
+      ]));
+      location.hash = "#progress";
+    });
+    await page.reload();
+    await page.locator(".progress-row").first().click();
+    await page.locator(".exercise-edit-name").fill("Lat Pull Down");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator(".exercise-edit-error").textContent(), "Name already used");
+    await page.locator(".exercise-edit-name").fill("Bench press");
+    await page.keyboard.press("Enter");
+    const renamed = await readStore(page, "wt.v1.sessions");
+    assert.deepEqual(renamed.map((entry) => entry.exercises[0].n), ["Bench press", "Bench press"]);
+    assert.equal((await readStore(page, "wt.v1.active")).exercises[0].n, "Bench press");
+    await page.evaluate(() => { location.hash = "#work"; });
+    await page.waitForSelector(".screen-work-active");
+    for (let index = 0; index < 4; index += 1) await page.locator(".next-button").click();
+    await page.locator(".next-button").click();
+    await page.waitForSelector(".screen-calendar");
+    const finished = await readStore(page, "wt.v1.sessions");
+    assert.equal(finished[finished.length - 1].date, "2026-01-02");
+  });
+
+  await scenario("Undo keeps later sessions and notes, and two-way notes do not repeat", async ({ page }) => {
+    await seedBackupData(page, {
+      sessions: [],
+      programs: [{ id: "u", title: "Upper", items: [] }],
+      notes: { "2026-01-02": "B" }
+    });
+    await page.evaluate(() => { location.hash = "#backup"; });
+    await page.waitForSelector(".screen-backup");
+    await uploadBackupFile(page, makeBackupPayload({
+      sessions: [{ id: "z", date: "2026-01-03", title: "X", exercises: [] }],
+      programs: [],
+      notes: { "2026-01-02": "A\n\nB" }
+    }));
+    await page.getByRole("button", { name: "Apply merge", exact: true }).click();
+    await page.waitForSelector(".backup-results .backup-card");
+    assert.equal((await readBackupStores(page)).notes["2026-01-02"], "A\n\nB");
+    await page.evaluate(() => {
+      const list = JSON.parse(localStorage.getItem("wt.v1.sessions"));
+      list.push({ id: "later", date: "2026-01-04", title: "New", exercises: [] });
+      localStorage.setItem("wt.v1.sessions", JSON.stringify(list));
+      const notes = JSON.parse(localStorage.getItem("notes"));
+      notes["2026-01-04"] = "later note";
+      localStorage.setItem("notes", JSON.stringify(notes));
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Undo last merge", exact: true }).click();
+    await page.getByRole("button", { name: "Restore backup", exact: true }).click();
+    const stores = await readBackupStores(page);
+    assert.deepEqual(stores.sessions.map((entry) => entry.id), ["later"]);
+    assert.deepEqual(stores.notes, { "2026-01-02": "B", "2026-01-04": "later note" });
+  });
+
+  await scenario("Unreadable saved data is copied before it can be overwritten", async ({ page }) => {
+    await page.evaluate(() => localStorage.setItem("wt.v1.sessions", "{broken"));
+    await page.reload();
+    await page.waitForSelector(".backup-message.is-error");
+    assert.equal(await page.evaluate(() => localStorage.getItem("wt.v1.sessions.unreadable")), "{broken");
+  });
+
   await scenario("Manifest, icons, service worker and static safety", async ({ page, baseUrl }) => {
     const manifestResponse = await page.request.get(`${baseUrl}/manifest.webmanifest`);
     assert.equal(manifestResponse.status(), 200);
@@ -3107,15 +3198,16 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v7"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v8"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v7";/);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v8";/);
     assert.match(swSource, /skipWaiting/);
+    assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);
     assert.match(swSource, /caches\.delete/);
     assert.equal(/toISOString\s*\(/.test(swSource), false);

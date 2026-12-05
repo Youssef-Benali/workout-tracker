@@ -5,7 +5,7 @@
  * then commit and deploy. The new worker precaches the new app shell and
  * deletes caches from the previous version when it activates.
  */
-const CACHE_VERSION = "wt-v7"; // bump on every release.
+const CACHE_VERSION = "wt-v8"; // bump on every release.
 
 const SHELL_CACHE = `workout-tracker-shell-${CACHE_VERSION}`;
 const FONT_CACHE = `workout-tracker-fonts-${CACHE_VERSION}`;
@@ -24,7 +24,12 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) =>
+        // Bypass the HTTP cache so a new release never precaches old files.
+        cache.addAll(
+          SHELL_ASSETS.map((url) => new Request(url, { cache: "reload" }))
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
