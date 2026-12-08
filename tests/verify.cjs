@@ -1172,6 +1172,7 @@ async function main() {
     }
     assert.equal(sanitize(await page.locator(".next-button").textContent()), "Finish workout");
     await page.locator(".next-button").click();
+    await page.locator(".modal-card .btn-primary").click();
     await page.waitForSelector(".screen-calendar");
     assert.equal(await page.evaluate(() => location.hash), "#log");
 
@@ -1236,6 +1237,7 @@ async function main() {
       await page.waitForSelector(".screen-work-active");
     }
     await page.locator(".next-button").click();
+    await page.locator(".modal-card .btn-primary").click();
     await page.waitForSelector(".screen-calendar");
     assert.equal(await readStore(page, "wt.v1.sessions"), null);
     assert.equal(await readStore(page, "wt.v1.active"), null);
@@ -3093,6 +3095,54 @@ async function main() {
     assert.equal(await page.locator(".session-body").first().isVisible(), true);
   }, { importHistory: true, importV2: true });
 
+  await scenario("A workout survives browsing, shows a resume bubble, and sets can be added", async ({ page }) => {
+    await startUpperFromList(page);
+    assert.equal(await page.locator(".resume-bubble").count(), 0);
+    await page.locator(".dial").click();
+    await page.waitForTimeout(700);
+    await page.locator(".set-box").first().click();
+    await page.getByRole("button", { name: "Add a set", exact: true }).click();
+    await page.waitForSelector(".screen-work-active");
+    assert.equal(await page.locator(".set-box").count(), 4);
+    await page.getByRole("button", { name: "Add a set", exact: true }).click();
+    await page.getByRole("button", { name: "Add a set", exact: true }).click();
+    assert.equal(await page.locator(".set-box").count(), 6);
+    await page.getByRole("button", { name: "Add a set", exact: true }).click();
+    await page.getByRole("button", { name: "Add a set", exact: true }).click();
+    assert.equal(await page.locator(".set-box").count(), 8);
+    await page.getByRole("button", { name: "Remove the last set", exact: true }).click();
+    assert.equal(await page.locator(".set-box").count(), 7);
+    await page.getByLabel("Open training calendar").click();
+    await page.waitForSelector(".screen-calendar");
+    await page.waitForSelector(".resume-bubble");
+    assert.match(await page.locator(".resume-bubble").textContent(), /^\d:\d\d$/);
+    assert.equal(await page.locator(".resume-bubble svg").count(), 0);
+    await page.locator(".resume-bubble").click();
+    await page.waitForSelector(".screen-work-active");
+    assert.equal(await page.locator(".resume-bubble").count(), 0);
+    assert.equal(await page.locator(".set-box").count(), 7);
+    const active = await readStore(page, "wt.v1.active");
+    assert.equal(active.exercises[0].sets, 7);
+    assert.equal(active.exercises[0].done.length, 7);
+    await page.reload();
+    await page.waitForSelector(".screen-work-active");
+    assert.equal(await page.locator(".set-box").count(), 7);
+
+    await page.getByRole("button", { name: "Quit workout", exact: true }).click();
+    await page.waitForSelector(".modal-card");
+    assert.match(await page.locator(".modal-card h2").textContent(), /quit the actual workout/);
+    await page.getByRole("button", { name: "Keep going", exact: true }).click();
+    assert.equal(await page.locator(".modal-card").count(), 0);
+    assert.notEqual(await readStore(page, "wt.v1.active"), null);
+    await page.getByRole("button", { name: "Quit workout", exact: true }).click();
+    await page.locator(".modal-card .btn-primary").click();
+    await page.waitForSelector(".screen-calendar");
+    assert.equal(await readStore(page, "wt.v1.active"), null);
+    assert.equal(await page.locator(".resume-bubble").count(), 0);
+    const saved = await readStore(page, "wt.v1.sessions");
+    assert.equal(saved[0].exercises[0].sets.length, 1);
+  });
+
   await scenario("Starting over an active workout asks first and Back keeps the program", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
@@ -3140,6 +3190,7 @@ async function main() {
     await page.waitForSelector(".screen-work-active");
     for (let index = 0; index < 4; index += 1) await page.locator(".next-button").click();
     await page.locator(".next-button").click();
+    await page.locator(".modal-card .btn-primary").click();
     await page.waitForSelector(".screen-calendar");
     const finished = await readStore(page, "wt.v1.sessions");
     assert.equal(finished[finished.length - 1].date, "2026-01-02");
@@ -3254,17 +3305,17 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v11"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v12"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v11";/);
-    assert.ok(appSource.includes('{ version: "v11",'));
-    await page.getByRole("button", { name: "Version v11", exact: true }).click();
-    assert.equal(await page.locator(".changelog-list li").count(), 11);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v12";/);
+    assert.ok(appSource.includes('{ version: "v12",'));
+    await page.getByRole("button", { name: "Version v12", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 12);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);

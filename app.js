@@ -28,6 +28,7 @@
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v12", date: "8 Dec 2026", text: "Floating resume button with the rest timer, confirmation before quitting a workout, add or remove sets." },
     { version: "v11", date: "8 Dec 2026", text: "Add a saved program to any day of the calendar, with editable weights. Missing 24 Nov lower day filled in." },
     { version: "v10", date: "5 Dec 2026", text: "The version stays visible at the bottom of any screen size." },
     { version: "v9", date: "5 Dec 2026", text: "Version number and changelog on the Programs screen." },
@@ -119,6 +120,7 @@
      ----------------------------------------------------------------------- */
 
   const NOTE_MAX_LENGTH = 100000;
+  const MAX_ACTIVE_SETS = 30;
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -805,7 +807,7 @@
     const exercises = rawExercises
       .filter((exercise) => exercise && typeof exercise === "object")
       .map((exercise) => {
-        const setCount = clampInt(exercise.sets, 1, 6);
+        const setCount = clampInt(exercise.sets, 1, MAX_ACTIVE_SETS);
         const doneRaw = Array.isArray(exercise.done) ? exercise.done : [];
         const done = Array.from({ length: setCount }, (_, index) => {
           const log = doneRaw[index];
@@ -1341,6 +1343,9 @@
     } else {
       releaseWakeLock();
     }
+
+    closeModal();
+    updateResumeBubble();
 
     try {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -2242,6 +2247,37 @@
     const setsGrid = createSetsGrid(exercise, exerciseIndex);
     card.append(setsGrid);
 
+    const addSetButton = el(
+      "button",
+      { class: "set-tool", type: "button", "aria-label": "Add a set" },
+      makeIcon("plus"),
+      el("span", { text: "Add set" })
+    );
+    const removeSetButton = el(
+      "button",
+      { class: "set-tool", type: "button", "aria-label": "Remove the last set" },
+      makeIcon("minus"),
+      el("span", { text: "Remove set" })
+    );
+    addSetButton.disabled = exercise.sets >= MAX_ACTIVE_SETS;
+    removeSetButton.disabled = exercise.sets <= 1 || Boolean(exercise.done[exercise.sets - 1]);
+    addSetButton.addEventListener("click", () => {
+      exercise.sets += 1;
+      exercise.done.push(null);
+      persistActive();
+      renderRoute();
+      announce(`Set ${exercise.sets} added.`);
+    });
+    removeSetButton.addEventListener("click", () => {
+      if (exercise.sets <= 1 || exercise.done[exercise.sets - 1]) return;
+      exercise.sets -= 1;
+      exercise.done.pop();
+      persistActive();
+      renderRoute();
+      announce(`Set removed. ${exercise.sets} sets.`);
+    });
+    card.append(el("div", { class: "set-tools" }, removeSetButton, addSetButton));
+
     const repsRow = el("div", { class: "reps-row" });
     repsRow.append(el("span", { class: "reps-label", text: "Reps" }));
     const stepper = el("div", { class: "stepper" });
@@ -2283,6 +2319,13 @@
       text: activeWorkout.title
     });
     main.append(programName);
+    const quitButton = el("button", {
+      class: "quit-link",
+      type: "button",
+      text: "Quit workout"
+    });
+    quitButton.addEventListener("click", () => showEndWorkoutConfirm("quit"));
+    main.append(quitButton);
 
     const bottom = el("footer", { class: "work-bottom" });
     const previousButton = el(
@@ -2309,7 +2352,7 @@
     );
     nextButton.addEventListener("click", () => {
       if (isLast) {
-        finishWorkout();
+        showEndWorkoutConfirm("finish");
       } else {
         changeExercise(1, false);
       }
@@ -2440,7 +2483,7 @@
       role: "group",
       "aria-label": "Set logging"
     });
-    grid.style.setProperty("--set-count", String(exercise.sets));
+    grid.style.setProperty("--set-count", String(Math.min(exercise.sets, 6)));
 
     for (let index = 0; index < exercise.sets; index += 1) {
       const cell = el("div", { class: "set-cell" });
@@ -2556,6 +2599,124 @@
     announce(
       `${targetExercise.n}, exercise ${targetIndex + 1} of ${activeWorkout.exercises.length}.`
     );
+  }
+
+  let modalEl = null;
+  let modalKeydown = null;
+
+  function closeModal() {
+    if (modalKeydown) document.removeEventListener("keydown", modalKeydown);
+    modalKeydown = null;
+    if (modalEl) modalEl.remove();
+    modalEl = null;
+  }
+
+  function showEndWorkoutConfirm(kind) {
+    if (!activeWorkout) return;
+    closeModal();
+    const logged = countActiveLoggedSets();
+    const titleId = makeId("modal-title");
+    const keepButton = el("button", {
+      class: "btn btn-secondary",
+      type: "button",
+      text: "Keep going"
+    });
+    const endButton = el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: kind === "quit" ? "Quit workout" : "Finish workout"
+    });
+    modalEl = el(
+      "div",
+      { class: "modal-backdrop" },
+      el(
+        "section",
+        {
+          class: "modal-card",
+          role: "alertdialog",
+          "aria-modal": "true",
+          "aria-labelledby": titleId
+        },
+        el("h2", {
+          class: "backup-section-title",
+          id: titleId,
+          text: kind === "quit" ? "Do you want to quit the actual workout?" : "Finish the workout?"
+        }),
+        el("p", {
+          class: "backup-copy",
+          text:
+            logged > 0
+              ? `${logged} logged ${pluralize(logged, "set")} will be saved to your calendar.`
+              : "No sets are logged, so nothing will be saved."
+        }),
+        el("div", { class: "backup-apply" }, keepButton, endButton)
+      )
+    );
+    keepButton.addEventListener("click", closeModal);
+    endButton.addEventListener("click", () => {
+      closeModal();
+      finishWorkout();
+    });
+    modalKeydown = (event) => {
+      if (event.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", modalKeydown);
+    document.body.append(modalEl);
+    keepButton.focus();
+  }
+
+  // Floating resume button, shown on every screen except the workout while a
+  // workout is in progress. It keeps counting the rest timer.
+  let resumeBubble = null;
+  let bubbleInterval = null;
+
+  function updateResumeBubble() {
+    if (!activeWorkout || currentView === "work") {
+      if (bubbleInterval !== null) window.clearInterval(bubbleInterval);
+      bubbleInterval = null;
+      if (resumeBubble) resumeBubble.remove();
+      resumeBubble = null;
+      document.body.classList.remove("has-resume");
+      return;
+    }
+    if (!resumeBubble) {
+      resumeBubble = el("button", { class: "resume-bubble", type: "button" });
+      resumeBubble.addEventListener("click", () => navigate("work"));
+      document.body.append(resumeBubble);
+    }
+    resumeBubble.dataset.key = "unset";
+    document.body.classList.add("has-resume");
+    paintResumeBubble();
+    if (bubbleInterval === null) {
+      bubbleInterval = window.setInterval(paintResumeBubble, 250);
+    }
+  }
+
+  function paintResumeBubble() {
+    if (!resumeBubble || !activeWorkout) return;
+    const timer = activeWorkout.timer;
+    const elapsed = getTimerElapsedMs(timer);
+    const hasTimer = Boolean(timer) && elapsed > 0;
+    const complete = hasTimer && elapsed >= getBreakMs();
+    if (timer && timer.running && complete) {
+      timer.elapsed = getBreakMs();
+      timer.running = false;
+      timer.startedAt = null;
+      persistActive();
+      vibrate([80, 60, 80]);
+      announce("Rest complete.");
+    }
+    const text = hasTimer ? formatDurationMs(elapsed) : "";
+    resumeBubble.classList.toggle("is-complete", complete);
+    resumeBubble.classList.toggle("is-running", hasTimer && !complete && Boolean(timer.running));
+    if (resumeBubble.dataset.key === text) return;
+    resumeBubble.dataset.key = text;
+    resumeBubble.setAttribute(
+      "aria-label",
+      hasTimer ? `Resume workout, rest ${text}` : "Resume workout"
+    );
+    if (hasTimer) resumeBubble.replaceChildren(document.createTextNode(text));
+    else resumeBubble.replaceChildren(makeIcon("dumbbell"));
   }
 
   function finishWorkout() {

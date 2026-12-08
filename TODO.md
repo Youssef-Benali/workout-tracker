@@ -97,4 +97,10 @@
 - [x] One-time import of the missing 24 Nov lower day (`importV2`)
 - [x] Cache bumped to `wt-v11`
 
+## M19 — Safe workouts
+- [x] Floating resume button with live rest timer
+- [x] Confirmation before quitting or finishing a workout
+- [x] Add or remove sets during a workout (up to 30)
+- [x] Cache bumped to `wt-v12`
+
 Push and deployment status: `origin` is https://github.com/Youssef-Benali/workout-tracker.git, `main` tracks `origin/main`, and the `wt-v7` release commit is pushed. GitHub Pages serves the app at https://youssef-benali.github.io/workout-tracker/; the deployed `sw.js` reports `wt-v7`.
