@@ -1535,6 +1535,33 @@ input[type="number"]::-webkit-inner-spin-button {
   margin-top: 12px;
 }
 
+.add-day {
+  margin-top: 16px;
+}
+
+.add-day-panel {
+  margin: 12px 0 0;
+}
+
+.add-day-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.add-day-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 120px);
+  align-items: center;
+  gap: 10px;
+}
+
+.add-day-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
 .session-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px;

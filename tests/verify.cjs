@@ -35,7 +35,8 @@ async function main() {
       colorScheme = "light",
       serviceWorkers = "allow",
       startPath = "/",
-      importHistory = false
+      importHistory = false,
+      importV2 = false
     } = options;
     const context = await browser.newContext({
       viewport,
@@ -44,6 +45,16 @@ async function main() {
       timezoneId: "Europe/Brussels",
       serviceWorkers
     });
+    if (!importV2) {
+      // Only the dedicated scenario sees the later 24 Nov import.
+      await context.addInitScript(() => {
+        try {
+          window.localStorage.setItem("importV2", "1");
+        } catch (error) {
+          // A scenario will fail if storage is unexpectedly unavailable.
+        }
+      });
+    }
     if (!importHistory) {
       // Most scenarios exercise a device that has already completed the
       // one-time historical import; the import scenarios opt back in.
@@ -284,6 +295,7 @@ async function main() {
     assert.deepEqual(await storageKeys(page), [
       "barFixV1",
       "importV1",
+      "importV2",
       "wt.v1.programs",
       "wt.v1.sessions"
     ]);
@@ -3055,6 +3067,32 @@ async function main() {
     }
   });
 
+  await scenario("The missing 24 Nov lower day is imported once, then days accept programs", async ({ page }) => {
+    const sessions = await readStore(page, "wt.v1.sessions");
+    const lower = sessions.find((entry) => entry.date === "2026-11-24");
+    assert.equal(lower.title, "Lower");
+    assert.equal(lower.exercises[0].sets[0].w, 75);
+    assert.equal(sessions.length, 8);
+    await page.reload();
+    assert.equal((await readStore(page, "wt.v1.sessions")).length, 8);
+    assert.equal(await page.evaluate(() => localStorage.getItem("importV2")), "1");
+
+    await openCalendar(page);
+    await selectCalendarDay(page, 1);
+    await page.getByRole("button", { name: "Add a program", exact: true }).click();
+    await page.getByRole("button", { name: "Upper", exact: true }).click();
+    await page.getByLabel("Bench weight in kilograms").fill("70");
+    await page.getByRole("button", { name: "Add to 1 November", exact: true }).click();
+    await page.waitForSelector(".session-card");
+    const stored = await readStore(page, "wt.v1.sessions");
+    const added = stored.find((entry) => entry.date === "2026-11-01");
+    assert.equal(added.title, "Upper");
+    assert.equal(added.exercises[0].sets.length, 3);
+    assert.equal(added.exercises[0].sets[0].w, 70);
+    assert.equal(added.exercises[1].sets[0].w, 59);
+    assert.equal(await page.locator(".session-body").first().isVisible(), true);
+  }, { importHistory: true, importV2: true });
+
   await scenario("Starting over an active workout asks first and Back keeps the program", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
@@ -3216,17 +3254,17 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v10"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v11"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v10";/);
-    assert.ok(appSource.includes('{ version: "v10",'));
-    await page.getByRole("button", { name: "Version v10", exact: true }).click();
-    assert.equal(await page.locator(".changelog-list li").count(), 10);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v11";/);
+    assert.ok(appSource.includes('{ version: "v11",'));
+    await page.getByRole("button", { name: "Version v11", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 11);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);

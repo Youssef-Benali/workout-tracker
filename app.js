@@ -28,6 +28,7 @@
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v11", date: "8 Dec 2026", text: "Add a saved program to any day of the calendar, with editable weights. Missing 24 Nov lower day filled in." },
     { version: "v10", date: "5 Dec 2026", text: "The version stays visible at the bottom of any screen size." },
     { version: "v9", date: "5 Dec 2026", text: "Version number and changelog on the Programs screen." },
     { version: "v8", date: "5 Dec 2026", text: "Safer workout replacement and merge undo, plus fixes for dates, renames, notes, Back and updates." },
@@ -1001,9 +1002,9 @@
     }
   ];
 
-  function importHistoryV1() {
+  function mergeHistory(flag, history) {
     try {
-      if (readStorage(IMPORT_FLAG_V1) !== null) return;
+      if (readStorage(flag) !== null) return;
 
       const rawSessions = readStorage(STORAGE_KEYS.sessions);
       let existingSessions = [];
@@ -1018,7 +1019,7 @@
           .filter((session) => session && typeof session.date === "string")
           .map((session) => session.date)
       );
-      const missingSessions = HISTORY_SESSIONS_V1.filter(
+      const missingSessions = history.filter(
         (session) => !existingDates.has(session.date)
       );
 
@@ -1030,10 +1031,36 @@
         if (!writeJson(STORAGE_KEYS.sessions, mergedSessions)) return;
       }
 
-      writeStorage(IMPORT_FLAG_V1, "1");
+      writeStorage(flag, "1");
     } catch (error) {
       // Leave the flag unset so the import can retry on a later launch.
     }
+  }
+
+  function importHistoryV1() {
+    mergeHistory(IMPORT_FLAG_V1, HISTORY_SESSIONS_V1);
+  }
+
+  // The Tuesday 24 Nov lower day that was never logged. Weights follow the
+  // previous lower day (19 Nov). A date that already has a session is kept.
+  const IMPORT_FLAG_V2 = "importV2";
+  const HISTORY_SESSIONS_V2 = [
+    {
+      id: "import-v2-2026-11-24",
+      date: "2026-11-24",
+      title: "Lower",
+      exercises: [
+        { n: "Squat", sets: historySets([75, 7], [75, 6], [75, 7]) },
+        { n: "Leg curl", sets: historySets([25, 8], [25, 8], [25, 6]) },
+        { n: "Calve", sets: historySets([30, 8], [30, 8]) },
+        { n: "Abs", sets: historySets([54, 8], [54, 8]) },
+        { n: "Elevation (lombaire)", sets: historySets([20, 8], [20, 8]) }
+      ]
+    }
+  ];
+
+  function importHistoryV2() {
+    mergeHistory(IMPORT_FLAG_V2, HISTORY_SESSIONS_V2);
   }
 
   /* -----------------------------------------------------------------------
@@ -3108,6 +3135,7 @@
       screen.append(list);
     }
 
+    if (programs.length > 0) screen.append(createAddProgramCard(calendar.selected));
     screen.append(createNotesCard(calendar.selected));
 
     return screen;
@@ -3514,6 +3542,124 @@
 
     card.append(header, body);
     return card;
+  }
+
+  // Adds a saved program as a session on any day. Weights can be changed
+  // before adding; reps stay empty and can be filled in from the session card.
+  function createAddProgramCard(dateString) {
+    const wrap = el("section", { class: "add-day" });
+    const panelId = makeId("add-day");
+    const toggle = el(
+      "button",
+      {
+        class: "add-exercise",
+        type: "button",
+        "aria-expanded": "false",
+        "aria-controls": panelId
+      },
+      makeIcon("plus"),
+      el("span", { text: "Add a program" })
+    );
+    const panel = el("div", { class: "backup-card add-day-panel", id: panelId, hidden: true });
+    wrap.append(toggle, panel);
+
+    const close = () => {
+      panel.hidden = true;
+      panel.replaceChildren();
+      toggle.setAttribute("aria-expanded", "false");
+    };
+
+    const showProgram = (program, choices) => {
+      choices.querySelectorAll(".merge-choice").forEach((button) => {
+        const selected = button.dataset.id === program.id;
+        button.classList.toggle("is-selected", selected);
+        button.setAttribute("aria-pressed", selected ? "true" : "false");
+      });
+      const old = panel.querySelector(".add-day-form");
+      if (old) old.remove();
+      const form = el("div", { class: "add-day-form" });
+      const inputs = program.items.map((item, index) => {
+        const input = el("input", {
+          class: "exercise-edit-weight",
+          type: "number",
+          inputmode: "decimal",
+          min: "0",
+          max: "1000",
+          step: "0.5",
+          placeholder: "—",
+          "aria-label": `${item.n || "Exercise"} weight in kilograms`
+        });
+        if (item.w > 0) input.value = formatNumber(item.w);
+        form.append(
+          el(
+            "div",
+            { class: "add-day-row" },
+            el("span", { class: "add-day-name", text: item.n || "Exercise" }),
+            el("label", { class: "exercise-edit-field" }, input, el("span", { class: "exercise-edit-unit", text: "kg" }))
+          )
+        );
+        return { item, input, index };
+      });
+      const cancel = el("button", { class: "btn btn-secondary", type: "button", text: "Cancel" });
+      const add = el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: `Add to ${formatLongDay(dateString)}`
+      });
+      cancel.addEventListener("click", close);
+      add.addEventListener("click", () => {
+        const session = {
+          id: makeId("session"),
+          date: dateString,
+          title: normalizedTitle(program.title),
+          exercises: inputs.map(({ item, input }) => {
+            const weight = normalizeWeight(input.value === "" ? 0 : Number(input.value));
+            return {
+              n: String(item.n || "").trim() || "Exercise",
+              sets: Array.from({ length: clampInt(item.sets, 1, 6) }, () => ({
+                r: 0,
+                w: weight,
+                t: "00:00"
+              }))
+            };
+          })
+        };
+        sessions.push(session);
+        sessions.sort((a, b) => a.date.localeCompare(b.date));
+        persistSessions();
+        pendingExpandedSessionId = session.id;
+        renderRoute();
+        announce(`${session.title} added to ${formatLongDay(dateString)}.`);
+      });
+      form.append(el("div", { class: "backup-apply" }, cancel, add));
+      panel.append(form);
+    };
+
+    toggle.addEventListener("click", () => {
+      if (!panel.hidden) {
+        close();
+        return;
+      }
+      panel.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+      panel.append(
+        el("h2", { class: "backup-section-title", text: `Add to ${formatLongDay(dateString)}` })
+      );
+      const choices = el("div", { class: "merge-choices", role: "group", "aria-label": "Program" });
+      programs.forEach((program) => {
+        const button = el("button", {
+          class: "merge-choice",
+          type: "button",
+          text: program.title,
+          "aria-pressed": "false",
+          dataset: { id: program.id }
+        });
+        button.addEventListener("click", () => showProgram(program, choices));
+        choices.append(button);
+      });
+      panel.append(choices);
+    });
+    return wrap;
   }
 
   function autoGrowNote(textarea) {
@@ -4883,6 +5029,7 @@
   function boot() {
     fixImportedBarWeightsV1();
     importHistoryV1();
+    importHistoryV2();
     loadData();
     setInitialRoute();
     bindGlobalEvents();
