@@ -103,4 +103,10 @@
 - [x] Add or remove sets during a workout (up to 30)
 - [x] Cache bumped to `wt-v12`
 
+## M20 — Calendar actions
+- [x] Draggable resume button with entrance effect
+- [x] Add sets to a saved exercise in the calendar
+- [x] Swipe a workout: left deletes, right edits (long swipe runs the action)
+- [x] Cache bumped to `wt-v13`
+
 Push and deployment status: `origin` is https://github.com/Youssef-Benali/workout-tracker.git, `main` tracks `origin/main`, and the `wt-v7` release commit is pushed. GitHub Pages serves the app at https://youssef-benali.github.io/workout-tracker/; the deployed `sw.js` reports `wt-v7`.

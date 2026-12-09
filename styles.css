@@ -22,6 +22,7 @@
   --hairline-strong: rgba(184, 190, 203, 0.82);
   --acc-soft: rgba(45, 88, 245, 0.11);
   --ok-soft: rgba(34, 160, 107, 0.13);
+  --danger: #D92D3A;
   --scrim: rgba(26, 30, 41, 0.26);
 
   --font-ui: "Barlow", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -55,6 +56,7 @@
     --hairline-strong: rgba(68, 80, 106, 0.9);
     --acc-soft: rgba(124, 151, 255, 0.14);
     --ok-soft: rgba(76, 195, 138, 0.14);
+    --danger: #E5484D;
     --scrim: rgba(0, 0, 0, 0.44);
 
     --shadow-card: 0 1px 1px rgba(0, 0, 0, 0.15);
@@ -1271,9 +1273,12 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .resume-bubble {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(env(safe-area-inset-bottom) + 16px);
+  left: 0;
+  top: 0;
   z-index: 50;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
   display: grid;
   place-items: center;
   width: 64px;
@@ -1289,6 +1294,107 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .has-resume .screen:not(.screen-list) {
   padding-bottom: calc(env(safe-area-inset-bottom) + 96px);
+}
+
+.resume-bubble::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--acc);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.resume-bubble.is-arriving::after {
+  animation: bubble-ping 1.4s ease-out 0.85s 3;
+}
+
+.resume-bubble.is-complete::after {
+  border-color: var(--ok);
+  animation: bubble-ping 1.4s ease-out 4;
+}
+
+.resume-bubble.is-snapping {
+  transition: left 220ms var(--ease), top 220ms var(--ease);
+}
+
+.resume-bubble.is-dragging {
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  cursor: grabbing;
+  transform: scale(1.1);
+}
+
+@keyframes bubble-ping {
+  0% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.swipe-row {
+  position: relative;
+  border-radius: 22px;
+  overflow: hidden;
+}
+
+.swipe-card {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.swipe-action {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 96px;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.swipe-row.is-active .swipe-action {
+  display: flex;
+}
+
+.swipe-action svg {
+  width: 22px;
+  height: 22px;
+}
+
+.swipe-edit {
+  left: 0;
+  background: var(--acc);
+  color: var(--on-accent);
+}
+
+.swipe-delete {
+  right: 0;
+  background: var(--danger);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #FFFFFF;
+}
+
+.modal-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.exercise-edit-addset {
+  margin-top: 4px;
 }
 
 .resume-bubble svg {

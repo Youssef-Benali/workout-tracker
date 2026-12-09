@@ -23,11 +23,13 @@
     active: "wt.v1.active",
     settings: "wt.v1.settings",
     notes: "notes",
-    backupBeforeMerge: "backupBeforeMerge"
+    backupBeforeMerge: "backupBeforeMerge",
+    bubble: "wt.v1.bubble"
   });
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v13", date: "9 Dec 2026", text: "Draggable resume button with an entrance effect, add sets in the calendar, swipe a workout to edit or delete it." },
     { version: "v12", date: "8 Dec 2026", text: "Floating resume button with the rest timer, confirmation before quitting a workout, add or remove sets." },
     { version: "v11", date: "8 Dec 2026", text: "Add a saved program to any day of the calendar, with editable weights. Missing 24 Nov lower day filled in." },
     { version: "v10", date: "5 Dec 2026", text: "The version stays visible at the bottom of any screen size." },
@@ -324,6 +326,8 @@
   }
 
   const ICON_PATHS = Object.freeze({
+    trash:
+      '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
     dumbbell:
       '<path d="M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10"/>',
     calendar:
@@ -1264,6 +1268,7 @@
   function renderRoute() {
     stopTimerInterval();
     clearDialTap();
+    closeOpenSwipe = null;
     editorUi = null;
     workUi = null;
     inlineExerciseEditor = null;
@@ -2670,6 +2675,121 @@
   let resumeBubble = null;
   let bubbleInterval = null;
 
+  const BUBBLE_SIZE = 64;
+  const BUBBLE_MARGIN = 12;
+  let bubblePos = null;
+  let bubbleDragged = false;
+
+  function loadBubblePos() {
+    const saved = readJson(STORAGE_KEYS.bubble, null);
+    bubblePos =
+      saved && (saved.side === "left" || saved.side === "right") && Number.isFinite(saved.y)
+        ? { side: saved.side, y: saved.y }
+        : { side: "right", y: null };
+  }
+
+  function placeBubble() {
+    if (!resumeBubble) return;
+    if (!bubblePos) loadBubblePos();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const x = bubblePos.side === "left" ? BUBBLE_MARGIN : width - BUBBLE_SIZE - BUBBLE_MARGIN;
+    const fallback = height - BUBBLE_SIZE - BUBBLE_MARGIN - 8;
+    const y = clamp(
+      bubblePos.y === null ? fallback : bubblePos.y,
+      BUBBLE_MARGIN,
+      Math.max(BUBBLE_MARGIN, height - BUBBLE_SIZE - BUBBLE_MARGIN)
+    );
+    resumeBubble.style.left = `${x}px`;
+    resumeBubble.style.top = `${y}px`;
+  }
+
+  // Flies in from the middle of the screen and rings twice to get noticed.
+  function playBubbleEntrance() {
+    if (!resumeBubble || typeof resumeBubble.animate !== "function") return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const rect = resumeBubble.getBoundingClientRect();
+    const dx = window.innerWidth / 2 - (rect.left + rect.width / 2);
+    const dy = window.innerHeight * 0.45 - (rect.top + rect.height / 2);
+    resumeBubble.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px) scale(2.4)`, opacity: 0 },
+        { transform: `translate(${dx * 0.45}px, ${dy * 0.3}px) scale(1.7)`, opacity: 1, offset: 0.3 },
+        { transform: "translate(0, 0) scale(1)", opacity: 1 }
+      ],
+      { duration: 850, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.15)" }
+    );
+    const bubble = resumeBubble;
+    bubble.classList.add("is-arriving");
+    window.setTimeout(() => bubble.classList.remove("is-arriving"), 5600);
+  }
+
+  function bindBubbleDrag(button) {
+    let drag = null;
+    button.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      drag = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        left: button.offsetLeft,
+        top: button.offsetTop,
+        moved: false
+      };
+      try {
+        button.setPointerCapture(event.pointerId);
+      } catch (error) {
+        // Dragging still works without capture.
+      }
+    });
+    button.addEventListener("pointermove", (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < 8) return;
+        drag.moved = true;
+        try {
+          button.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // Dragging still works without capture.
+        }
+        button.classList.remove("is-snapping");
+        button.classList.add("is-dragging");
+      }
+      button.style.left = `${clamp(drag.left + dx, 0, window.innerWidth - BUBBLE_SIZE)}px`;
+      button.style.top = `${clamp(drag.top + dy, 0, window.innerHeight - BUBBLE_SIZE)}px`;
+    });
+    const end = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const moved = drag.moved;
+      drag = null;
+      if (!moved) return;
+      bubbleDragged = true;
+      window.setTimeout(() => {
+        bubbleDragged = false;
+      }, 60);
+      button.classList.remove("is-dragging");
+      const center = button.offsetLeft + BUBBLE_SIZE / 2;
+      bubblePos = {
+        side: center < window.innerWidth / 2 ? "left" : "right",
+        y: button.offsetTop
+      };
+      writeJson(STORAGE_KEYS.bubble, bubblePos);
+      button.classList.add("is-snapping");
+      placeBubble();
+    };
+    button.addEventListener("pointerup", end);
+    button.addEventListener("pointercancel", end);
+    button.addEventListener("click", (event) => {
+      if (bubbleDragged) {
+        event.preventDefault();
+        return;
+      }
+      navigate("work");
+    });
+  }
+
   function updateResumeBubble() {
     if (!activeWorkout || currentView === "work") {
       if (bubbleInterval !== null) window.clearInterval(bubbleInterval);
@@ -2681,8 +2801,10 @@
     }
     if (!resumeBubble) {
       resumeBubble = el("button", { class: "resume-bubble", type: "button" });
-      resumeBubble.addEventListener("click", () => navigate("work"));
+      bindBubbleDrag(resumeBubble);
       document.body.append(resumeBubble);
+      placeBubble();
+      playBubbleEntrance();
     }
     resumeBubble.dataset.key = "unset";
     document.body.classList.add("has-resume");
@@ -3291,7 +3413,8 @@
         "aria-label": `Sessions on ${formatFullDateForLabel(calendar.selected)}`
       });
       selectedEvents.forEach((session) => {
-        list.append(createSessionCard(session));
+        const sessionCard = createSessionCard(session);
+        list.append(session.inProgress ? sessionCard : createSwipeRow(session, sessionCard));
       });
       screen.append(list);
     }
@@ -3388,60 +3511,82 @@
     editor.append(nameInput);
 
     const setInputs = [];
-    if (Array.isArray(sets)) {
-      const editableSets = sets.length > 0 ? sets : [null];
-      editableSets.forEach((set, index) => {
-        const weightInput = el("input", {
-          class: "exercise-edit-weight",
-          type: "number",
-          inputmode: "decimal",
-          min: "0",
-          max: "1000",
-          step: "0.01",
-          placeholder: "—",
-          "aria-label": `Set ${index + 1} weight in kilograms`
-        });
-        const repsInput = el("input", {
-          class: "exercise-edit-reps",
-          type: "number",
-          inputmode: "numeric",
-          min: "0",
-          max: "999",
-          step: "1",
-          placeholder: "—",
-          "aria-label": `Set ${index + 1} reps`
-        });
-        if (set) {
-          const weight = Number(set.w);
-          if (Number.isFinite(weight) && weight > 0) {
-            weightInput.value = formatNumber(weight);
-          }
-          const reps = Number(set.r);
-          if (Number.isFinite(reps) && reps > 0) {
-            repsInput.value = String(Math.round(reps));
-          }
+    let addSetButton = null;
+    const addSetRow = (set) => {
+      const index = setInputs.length;
+      const weightInput = el("input", {
+        class: "exercise-edit-weight",
+        type: "number",
+        inputmode: "decimal",
+        min: "0",
+        max: "1000",
+        step: "0.01",
+        placeholder: "—",
+        "aria-label": `Set ${index + 1} weight in kilograms`
+      });
+      const repsInput = el("input", {
+        class: "exercise-edit-reps",
+        type: "number",
+        inputmode: "numeric",
+        min: "0",
+        max: "999",
+        step: "1",
+        placeholder: "—",
+        "aria-label": `Set ${index + 1} reps`
+      });
+      if (set) {
+        const weight = Number(set.w);
+        if (Number.isFinite(weight) && weight > 0) {
+          weightInput.value = formatNumber(weight);
         }
-        setInputs.push({ weightInput, repsInput });
-        const setRow = el("div", { class: "exercise-edit-set" });
-        setRow.append(
-          el("span", {
-            class: "exercise-edit-set-label",
-            text: `Set ${index + 1}`
-          }),
-          el(
-            "label",
-            { class: "exercise-edit-field" },
-            weightInput,
-            el("span", { class: "exercise-edit-unit", text: "kg" })
-          ),
-          el(
-            "label",
-            { class: "exercise-edit-field" },
-            repsInput,
-            el("span", { class: "exercise-edit-unit", text: "reps" })
-          )
-        );
-        editor.append(setRow);
+        const reps = Number(set.r);
+        if (Number.isFinite(reps) && reps > 0) {
+          repsInput.value = String(Math.round(reps));
+        }
+      }
+      setInputs.push({ weightInput, repsInput });
+      const setRow = el("div", { class: "exercise-edit-set" });
+      setRow.append(
+        el("span", {
+          class: "exercise-edit-set-label",
+          text: `Set ${index + 1}`
+        }),
+        el(
+          "label",
+          { class: "exercise-edit-field" },
+          weightInput,
+          el("span", { class: "exercise-edit-unit", text: "kg" })
+        ),
+        el(
+          "label",
+          { class: "exercise-edit-field" },
+          repsInput,
+          el("span", { class: "exercise-edit-unit", text: "reps" })
+        )
+      );
+      editor.insertBefore(setRow, addSetButton);
+      if (addSetButton) addSetButton.disabled = setInputs.length >= MAX_ACTIVE_SETS;
+    };
+    if (Array.isArray(sets)) {
+      addSetButton = el(
+        "button",
+        {
+          class: "set-tool exercise-edit-addset",
+          type: "button",
+          "aria-label": "Add a set"
+        },
+        makeIcon("plus"),
+        el("span", { text: "Add set" })
+      );
+      editor.append(addSetButton);
+      (sets.length > 0 ? sets : [null]).forEach((set) => addSetRow(set));
+      addSetButton.addEventListener("click", () => {
+        const previous = setInputs[setInputs.length - 1];
+        addSetRow(null);
+        const added = setInputs[setInputs.length - 1];
+        if (previous) added.weightInput.value = previous.weightInput.value;
+        added.repsInput.focus();
+        announce(`Set ${setInputs.length} added.`);
       });
     }
 
@@ -3536,7 +3681,10 @@
         }
         if (existingSets.length === 0) {
           const firstSet = setValues[0];
-          if (firstSet && (firstSet.w > 0 || firstSet.r > 0)) {
+          if (
+            firstSet &&
+            (firstSet.w > 0 || firstSet.r > 0 || setValues.length > 1)
+          ) {
             exercise.sets = [
               { w: firstSet.w, r: firstSet.r, t: "00:00" }
             ];
@@ -3549,6 +3697,13 @@
             if (!values) return;
             set.w = values.w;
             set.r = values.r;
+          });
+        }
+        const baseCount = Math.max(existingSets.length, 1);
+        if (setValues.length > baseCount) {
+          if (!Array.isArray(exercise.sets)) exercise.sets = [];
+          setValues.slice(baseCount).forEach((values) => {
+            exercise.sets.push({ w: values.w, r: values.r, t: "00:00" });
           });
         }
         if (newName !== oldName) {
@@ -3821,6 +3976,242 @@
       panel.append(choices);
     });
     return wrap;
+  }
+
+  function openModal(card) {
+    closeModal();
+    modalEl = el("div", { class: "modal-backdrop" }, card);
+    modalEl.addEventListener("pointerdown", (event) => {
+      if (event.target === modalEl) closeModal();
+    });
+    modalKeydown = (event) => {
+      if (event.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", modalKeydown);
+    document.body.append(modalEl);
+  }
+
+  function showDeleteSessionConfirm(session, onCancel) {
+    const titleId = makeId("modal-title");
+    const sets = totalLoggedSets(session);
+    const keepButton = el("button", { class: "btn btn-secondary", type: "button", text: "Keep" });
+    const deleteButton = el("button", { class: "btn btn-danger", type: "button", text: "Delete" });
+    openModal(
+      el(
+        "section",
+        { class: "modal-card", role: "alertdialog", "aria-modal": "true", "aria-labelledby": titleId },
+        el("h2", { class: "backup-section-title", id: titleId, text: "Delete this workout?" }),
+        el("p", {
+          class: "backup-copy",
+          text: `${session.title}, ${formatSessionDate(session.date)}, ${sets} ${pluralize(sets, "set")}. This cannot be undone.`
+        }),
+        el("div", { class: "backup-apply" }, keepButton, deleteButton)
+      )
+    );
+    keepButton.addEventListener("click", () => {
+      closeModal();
+      if (onCancel) onCancel();
+    });
+    deleteButton.addEventListener("click", () => {
+      closeModal();
+      sessions = sessions.filter((entry) => entry !== session);
+      persistSessions();
+      renderRoute();
+      announce("Workout deleted.");
+    });
+    keepButton.focus();
+  }
+
+  function showEditSessionModal(session, onCancel) {
+    const titleId = makeId("modal-title");
+    const titleInput = el("input", {
+      class: "exercise-edit-name",
+      type: "text",
+      value: session.title,
+      maxlength: "80",
+      "aria-label": "Workout name",
+      autocomplete: "off",
+      spellcheck: "false"
+    });
+    const dateInput = el("input", {
+      class: "exercise-edit-name",
+      type: "date",
+      value: session.date,
+      "aria-label": "Workout date"
+    });
+    const cancelButton = el("button", { class: "btn btn-secondary", type: "button", text: "Cancel" });
+    const saveButton = el("button", { class: "btn btn-primary", type: "button", text: "Save" });
+    openModal(
+      el(
+        "section",
+        { class: "modal-card", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+        el("h2", { class: "backup-section-title", id: titleId, text: "Edit workout" }),
+        el("div", { class: "modal-fields" }, titleInput, dateInput),
+        el("div", { class: "backup-apply" }, cancelButton, saveButton)
+      )
+    );
+    const save = () => {
+      const title = titleInput.value.trim();
+      if (title) session.title = title.slice(0, 80);
+      if (isValidDateString(dateInput.value)) {
+        session.date = dateInput.value;
+        const moved = dateFromString(session.date);
+        calendar = { year: moved.getFullYear(), month: moved.getMonth(), selected: session.date };
+      }
+      sessions.sort((a, b) => a.date.localeCompare(b.date));
+      persistSessions();
+      pendingExpandedSessionId = session.id;
+      closeModal();
+      renderRoute();
+      announce("Workout updated.");
+    };
+    cancelButton.addEventListener("click", () => {
+      closeModal();
+      if (onCancel) onCancel();
+    });
+    saveButton.addEventListener("click", save);
+    titleInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") save();
+    });
+    titleInput.focus();
+  }
+
+  // Swipe a saved workout: left reveals Delete, right reveals Edit. A long
+  // swipe runs the action. Arrow keys on the header do the same.
+  const SWIPE_ACTION_WIDTH = 96;
+  let closeOpenSwipe = null;
+
+  function createSwipeRow(session, card) {
+    const row = el("div", { class: "swipe-row" });
+    const editButton = el(
+      "button",
+      { class: "swipe-action swipe-edit", type: "button", tabindex: "-1", "aria-label": `Edit ${session.title}` },
+      makeIcon("pencil"),
+      el("span", { text: "Edit" })
+    );
+    const deleteButton = el(
+      "button",
+      { class: "swipe-action swipe-delete", type: "button", tabindex: "-1", "aria-label": `Delete ${session.title}` },
+      makeIcon("trash"),
+      el("span", { text: "Delete" })
+    );
+    card.classList.add("swipe-card");
+    row.append(editButton, deleteButton, card);
+
+    let openX = 0;
+    let gesture = null;
+    let suppressClick = false;
+    let outside = null;
+
+    const settle = (x, animate = true) => {
+      openX = x;
+      card.style.transition = animate ? "transform 220ms var(--ease)" : "none";
+      card.style.transform = x ? `translateX(${x}px)` : "";
+      row.classList.toggle("is-active", x !== 0);
+      editButton.tabIndex = x > 0 ? 0 : -1;
+      deleteButton.tabIndex = x < 0 ? 0 : -1;
+      if (outside) {
+        document.removeEventListener("pointerdown", outside, true);
+        outside = null;
+      }
+      if (x !== 0) {
+        if (closeOpenSwipe && closeOpenSwipe !== close) closeOpenSwipe();
+        closeOpenSwipe = close;
+        outside = (event) => {
+          if (!row.contains(event.target)) close();
+        };
+        document.addEventListener("pointerdown", outside, true);
+      } else if (closeOpenSwipe === close) {
+        closeOpenSwipe = null;
+      }
+    };
+    const close = () => settle(0);
+
+    card.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.target.closest("input, textarea, select, .exercise-editor")) return;
+      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, base: openX, dragging: false };
+    });
+    card.addEventListener("pointermove", (event) => {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      if (!gesture.dragging) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+          gesture = null;
+          return;
+        }
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+        gesture.dragging = true;
+        row.classList.add("is-active");
+        try {
+          card.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // Dragging still works without capture.
+        }
+      }
+      const width = row.clientWidth;
+      const x = clamp(gesture.base + dx, -width, width);
+      card.style.transition = "none";
+      card.style.transform = `translateX(${x}px)`;
+      gesture.x2 = x;
+    });
+    const finish = (event) => {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      const done = gesture;
+      gesture = null;
+      if (!done.dragging) return;
+      suppressClick = true;
+      window.setTimeout(() => {
+        suppressClick = false;
+      }, 60);
+      const x = done.x2 === undefined ? done.base : done.x2;
+      const width = row.clientWidth;
+      if (event.type === "pointercancel") return settle(done.base);
+      if (x <= -width * 0.6) {
+        settle(0);
+        showDeleteSessionConfirm(session, close);
+      } else if (x >= width * 0.6) {
+        settle(0);
+        showEditSessionModal(session, close);
+      } else if (x <= -SWIPE_ACTION_WIDTH / 2) {
+        settle(-SWIPE_ACTION_WIDTH);
+      } else if (x >= SWIPE_ACTION_WIDTH / 2) {
+        settle(SWIPE_ACTION_WIDTH);
+      } else {
+        settle(0);
+      }
+    };
+    card.addEventListener("pointerup", finish);
+    card.addEventListener("pointercancel", finish);
+    card.addEventListener(
+      "click",
+      (event) => {
+        if (suppressClick || openX !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (openX !== 0 && !suppressClick) close();
+        }
+      },
+      true
+    );
+    card.addEventListener("keydown", (event) => {
+      if (event.target.closest("input, textarea, select")) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        settle(-SWIPE_ACTION_WIDTH);
+        deleteButton.focus();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        settle(SWIPE_ACTION_WIDTH);
+        editButton.focus();
+      } else if (event.key === "Escape" && openX !== 0) {
+        close();
+      }
+    });
+    deleteButton.addEventListener("click", () => showDeleteSessionConfirm(session, close));
+    editButton.addEventListener("click", () => showEditSessionModal(session, close));
+    return row;
   }
 
   function autoGrowNote(textarea) {
@@ -5174,6 +5565,7 @@
   function bindGlobalEvents() {
     window.addEventListener("popstate", scheduleRouteRender);
     window.addEventListener("hashchange", scheduleRouteRender);
+    window.addEventListener("resize", placeBubble);
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") return;

@@ -63,7 +63,7 @@ name must change so installed copies receive the new files:
 
 1. Make and test your changes to the static files.
 2. In `sw.js`, change **only this line** to a new unique value, for example
-   `const CACHE_VERSION = "wt-v12";` → `const CACHE_VERSION = "wt-v13";` (and add the entry to `CHANGELOG` in `app.js`)
+   `const CACHE_VERSION = "wt-v13";` → `const CACHE_VERSION = "wt-v14";` (and add the entry to `CHANGELOG` in `app.js`)
 3. Commit and push to `main`, and let GitHub Pages finish deploying.
 4. Open the installed app twice with internet available: the first launch
    checks for and installs the new worker, the second launch serves the newly
