@@ -29,6 +29,7 @@
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v14", date: "9 Dec 2026", text: "Workout top bar: icons folded into one menu, quit button with save or discard choice." },
     { version: "v13", date: "9 Dec 2026", text: "Draggable resume button with an entrance effect, add sets in the calendar, swipe a workout to edit or delete it." },
     { version: "v12", date: "8 Dec 2026", text: "Floating resume button with the rest timer, confirmation before quitting a workout, add or remove sets." },
     { version: "v11", date: "8 Dec 2026", text: "Add a saved program to any day of the calendar, with editable weights. Missing 24 Nov lower day filled in." },
@@ -342,6 +343,8 @@
       '<path d="M15 18l-6-6 6-6"/>',
     chevronDown:
       '<path d="M6 9l6 6 6-6"/>',
+    menu:
+      '<path d="M4 7h16M4 12h16M4 17h16"/>',
     plus:
       '<path d="M12 5v14M5 12h14"/>',
     x:
@@ -2169,9 +2172,14 @@
       breakSwitch.append(button);
     });
 
+    const menuWrap = el("div", { class: "work-menu" });
+    const menuButton = iconButton("menu", "Open menu", null, "work-menu-toggle");
+    menuButton.setAttribute("aria-haspopup", "true");
+    menuButton.setAttribute("aria-expanded", "false");
     const topActions = el("nav", {
       class: "work-top-actions",
-      "aria-label": "Workout actions"
+      "aria-label": "Workout actions",
+      hidden: ""
     });
     const editButton = iconButton("pencil", "Edit program", () =>
       openActiveProgramEditor()
@@ -2183,7 +2191,30 @@
       navigate("progress")
     );
     topActions.append(editButton, calendarButton, progressButton);
-    topbar.append(breakSwitch, topActions);
+    let menuOutside = null;
+    const setMenuOpen = (open) => {
+      topActions.hidden = !open;
+      menuButton.setAttribute("aria-expanded", open ? "true" : "false");
+      menuButton.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+      if (menuOutside) document.removeEventListener("pointerdown", menuOutside, true);
+      menuOutside = null;
+      if (open) {
+        menuOutside = (event) => {
+          if (!menuWrap.isConnected) {
+            document.removeEventListener("pointerdown", menuOutside, true);
+            return;
+          }
+          if (!menuWrap.contains(event.target)) setMenuOpen(false);
+        };
+        document.addEventListener("pointerdown", menuOutside, true);
+      }
+    };
+    menuButton.addEventListener("click", () => setMenuOpen(topActions.hidden));
+    menuWrap.append(menuButton, topActions);
+    const quitIconButton = iconButton("x", "Quit workout", () =>
+      showEndWorkoutConfirm("quit"), "work-quit-btn"
+    );
+    topbar.append(breakSwitch, menuWrap, quitIconButton);
     screen.append(topbar);
 
     const main = el("div", { class: "work-main" });
@@ -2324,13 +2355,6 @@
       text: activeWorkout.title
     });
     main.append(programName);
-    const quitButton = el("button", {
-      class: "quit-link",
-      type: "button",
-      text: "Quit workout"
-    });
-    quitButton.addEventListener("click", () => showEndWorkoutConfirm("quit"));
-    main.append(quitButton);
 
     const bottom = el("footer", { class: "work-bottom" });
     const previousButton = el(
@@ -2621,16 +2645,24 @@
     closeModal();
     const logged = countActiveLoggedSets();
     const titleId = makeId("modal-title");
+    const isQuit = kind === "quit";
     const keepButton = el("button", {
       class: "btn btn-secondary",
       type: "button",
-      text: "Keep going"
+      text: isQuit ? "Cancel" : "Keep going"
     });
     const endButton = el("button", {
       class: "btn btn-primary",
       type: "button",
-      text: kind === "quit" ? "Quit workout" : "Finish workout"
+      text: isQuit ? "Save and quit" : "Finish workout"
     });
+    const discardButton = isQuit
+      ? el("button", {
+          class: "btn btn-danger",
+          type: "button",
+          text: "Quit without saving"
+        })
+      : null;
     modalEl = el(
       "div",
       { class: "modal-backdrop" },
@@ -2645,16 +2677,24 @@
         el("h2", {
           class: "backup-section-title",
           id: titleId,
-          text: kind === "quit" ? "Do you want to quit the actual workout?" : "Finish the workout?"
+          text: isQuit ? "Do you want to quit?" : "Finish the workout?"
         }),
         el("p", {
           class: "backup-copy",
           text:
             logged > 0
-              ? `${logged} logged ${pluralize(logged, "set")} will be saved to your calendar.`
+              ? `${logged} logged ${pluralize(logged, "set")} ${
+                  isQuit ? "can be saved to your calendar or discarded." : "will be saved to your calendar."
+                }`
               : "No sets are logged, so nothing will be saved."
         }),
-        el("div", { class: "backup-apply" }, keepButton, endButton)
+        el(
+          "div",
+          { class: `backup-apply${isQuit ? " is-stacked" : ""}` },
+          endButton,
+          discardButton,
+          keepButton
+        )
       )
     );
     keepButton.addEventListener("click", closeModal);
@@ -2662,6 +2702,12 @@
       closeModal();
       finishWorkout();
     });
+    if (discardButton) {
+      discardButton.addEventListener("click", () => {
+        closeModal();
+        finishWorkout({ save: false });
+      });
+    }
     modalKeydown = (event) => {
       if (event.key === "Escape") closeModal();
     };
@@ -2841,11 +2887,10 @@
     else resumeBubble.replaceChildren(makeIcon("dumbbell"));
   }
 
-  function finishWorkout() {
+  function finishWorkout({ save = true } = {}) {
     if (!activeWorkout) return;
-    const hasLoggedSets = activeWorkout.exercises.some((exercise) =>
-      exercise.done.some(Boolean)
-    );
+    const hasLoggedSets =
+      save && activeWorkout.exercises.some((exercise) => exercise.done.some(Boolean));
     if (hasLoggedSets) {
       const sessionExercises = activeWorkout.exercises.map((exercise) => ({
         n: exercise.n,
@@ -2869,7 +2914,9 @@
     announce(
       hasLoggedSets
         ? "Workout finished and saved to your calendar."
-        : "Workout ended without any logged sets."
+        : save
+          ? "Workout ended without any logged sets."
+          : "Workout quit without saving."
     );
     navigate("log");
   }

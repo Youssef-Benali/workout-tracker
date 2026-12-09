@@ -109,4 +109,9 @@
 - [x] Swipe a workout: left deletes, right edits (long swipe runs the action)
 - [x] Cache bumped to `wt-v13`
 
+## M21 — Workout top bar
+- [x] Edit, calendar and progress icons folded into one dropdown menu
+- [x] Quit button beside the menu: Save and quit, Quit without saving, Cancel
+- [x] Cache bumped to `wt-v14`
+
 Push and deployment status: `origin` is https://github.com/Youssef-Benali/workout-tracker.git, `main` tracks `origin/main`, and the `wt-v7` release commit is pushed. GitHub Pages serves the app at https://youssef-benali.github.io/workout-tracker/; the deployed `sw.js` reports `wt-v7`.

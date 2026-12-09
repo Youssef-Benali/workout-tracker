@@ -81,7 +81,15 @@ async function main() {
     return { context, page, errors, baseUrl, options, startPath };
   }
 
-  async function scenario(name, fn, options = {}) {
+  async function clickIcon(page, label) {
+  const toggle = page.locator(".work-menu-toggle");
+  if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) === "false") {
+    await toggle.click();
+  }
+  await page.getByLabel(label, { exact: true }).click();
+}
+
+async function scenario(name, fn, options = {}) {
     const session = await newPage(options);
     const { page, errors } = session;
     try {
@@ -184,7 +192,7 @@ async function main() {
   }
 
   async function openCalendar(page) {
-    await page.getByLabel("Open training calendar", { exact: true }).click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
   }
 
@@ -371,7 +379,7 @@ async function main() {
       "Backup & merge"
     ]);
 
-    await page.getByLabel("Open progress", { exact: true }).click();
+    await clickIcon(page, "Open progress");
     await page.waitForSelector(".screen-progress");
     assert.equal(await page.locator(".progress-row").count(), 10);
     assert.deepEqual(
@@ -395,7 +403,7 @@ async function main() {
     await page.goBack();
     await page.waitForSelector(".screen-list");
 
-    await page.getByLabel("Open training calendar", { exact: true }).click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
     assert.equal(sanitize(await page.locator(".month-sub").textContent()), "7 trained days");
     assert.equal(await page.locator(".day.is-trained").count(), 7);
@@ -551,7 +559,7 @@ async function main() {
   }, { importHistory: true });
 
   await scenario("Historical import renders unknown reps without inventing values", async ({ page }) => {
-    await page.getByLabel("Open training calendar", { exact: true }).click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
 
     const selectDay = async (day) => {
@@ -649,7 +657,7 @@ async function main() {
     });
     assert.equal(await page.evaluate(() => localStorage.getItem("keepMe")), "yes");
 
-    await page.getByLabel("Open training calendar", { exact: true }).click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
     assert.equal(sanitize(await page.locator(".month-sub").textContent()), "7 trained days");
     const day17 = page.locator(".day:not(.is-blank)", { hasText: "17" });
@@ -970,6 +978,7 @@ async function main() {
     assert.equal(sanitize(await page.locator(".work-timer").textContent()), "0:00");
     assert.equal(await page.locator(".set-box").count(), 3);
     assert.equal(await page.locator(".break-option.is-selected").textContent(), "120s");
+    await page.locator(".work-menu-toggle").click();
     assert.equal(await page.locator(".work-top-actions button").count(), 3);
     assert.deepEqual(
       await page
@@ -1248,7 +1257,7 @@ async function main() {
   await scenario("Edit program from an active workout and Back returns", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
-    await page.getByLabel("Edit program").click();
+    await clickIcon(page, "Edit program");
     await page.waitForSelector(".screen-editor");
     assert.equal(await page.evaluate(() => location.hash), "#program");
     assert.equal(sanitize(await page.locator(".editor-title").inputValue()), "Upper");
@@ -1616,7 +1625,7 @@ async function main() {
 
     await page.locator(".back-button").click();
     await page.waitForSelector(".screen-list");
-    await page.getByLabel("Open progress", { exact: true }).click();
+    await clickIcon(page, "Open progress");
     await page.waitForSelector(".screen-progress");
     let names = await page
       .locator(".progress-name")
@@ -1898,7 +1907,7 @@ async function main() {
   }, { importHistory: true });
 
   await scenario("Progress exercise rows rename globally without weight inputs", async ({ page }) => {
-    await page.getByLabel("Open progress", { exact: true }).click();
+    await clickIcon(page, "Open progress");
     await page.waitForSelector(".screen-progress");
 
     const row = progressExerciseRow(page, "Calve");
@@ -2611,7 +2620,7 @@ async function main() {
     const wake = await page.evaluate(() => window.__wake);
     assert.equal(wake.failed, null);
     assert.ok(wake.requests >= 1);
-    await page.getByLabel("Open training calendar").click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
     await page.waitForFunction(() => window.__wake.releases >= 1);
     assert.ok((await page.evaluate(() => window.__wake.releases)) >= 1);
@@ -2620,7 +2629,7 @@ async function main() {
   await scenario("An unfinished workout counts as today on the calendar", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
-    await page.getByLabel("Open training calendar").click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
 
     const todayCell = page.locator(".day.is-today");
@@ -2653,7 +2662,7 @@ async function main() {
      --------------------------------------------------------------------- */
 
   await scenario("Progress requires two sessions and draws sparklines and deltas", async ({ page }) => {
-    await page.getByLabel("Open progress", { exact: true }).click();
+    await clickIcon(page, "Open progress");
     await page.waitForSelector(".screen-progress");
     assert.equal(
       sanitize(await page.locator(".progress-hint").textContent()),
@@ -2907,7 +2916,7 @@ async function main() {
       const layout = await page.evaluate(() => {
         const bar = document.querySelector(".work-topbar");
         const barRect = bar.getBoundingClientRect();
-        const controls = Array.from(bar.querySelectorAll("button")).map((button) => {
+        const controls = Array.from(bar.querySelectorAll("button")).filter((button) => button.offsetParent !== null).map((button) => {
           const rect = button.getBoundingClientRect();
           return {
             top: Math.round(rect.top),
@@ -2943,7 +2952,7 @@ async function main() {
         assert.ok(box.height >= 43.5, `Set box height is ${box.height}`);
       });
 
-      await page.getByLabel("Open training calendar").click();
+      await clickIcon(page, "Open training calendar");
       await page.waitForSelector(".screen-calendar");
       await assertNoHorizontalOverflow("calendar");
       const calendarMetrics = await page.evaluate(() => {
@@ -2965,7 +2974,7 @@ async function main() {
 
       await page.locator(".back-button").click();
       await page.waitForSelector(".screen-work-active");
-      await page.getByLabel("Open progress").click();
+      await clickIcon(page, "Open progress");
       await page.waitForSelector(".screen-progress");
       await assertNoHorizontalOverflow("progress");
     },
@@ -3112,7 +3121,7 @@ async function main() {
     assert.equal(await page.locator(".set-box").count(), 8);
     await page.getByRole("button", { name: "Remove the last set", exact: true }).click();
     assert.equal(await page.locator(".set-box").count(), 7);
-    await page.getByLabel("Open training calendar").click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".screen-calendar");
     await page.waitForSelector(".resume-bubble");
     assert.match(await page.locator(".resume-bubble").textContent(), /^\d:\d\d$/);
@@ -3130,8 +3139,8 @@ async function main() {
 
     await page.getByRole("button", { name: "Quit workout", exact: true }).click();
     await page.waitForSelector(".modal-card");
-    assert.match(await page.locator(".modal-card h2").textContent(), /quit the actual workout/);
-    await page.getByRole("button", { name: "Keep going", exact: true }).click();
+    assert.match(await page.locator(".modal-card h2").textContent(), /Do you want to quit/);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     assert.equal(await page.locator(".modal-card").count(), 0);
     assert.notEqual(await readStore(page, "wt.v1.active"), null);
     await page.getByRole("button", { name: "Quit workout", exact: true }).click();
@@ -3207,7 +3216,7 @@ async function main() {
     await page.getByLabel("Open workout", { exact: true }).click();
     await page.getByRole("button", { name: "Start Upper workout" }).click();
     await page.waitForSelector(".screen-work-active");
-    await page.getByLabel("Open training calendar").click();
+    await clickIcon(page, "Open training calendar");
     await page.waitForSelector(".resume-bubble");
     await page.waitForTimeout(1000);
     const bubble = page.locator(".resume-bubble");
@@ -3389,17 +3398,17 @@ async function main() {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v13"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v14"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v13";/);
-    assert.ok(appSource.includes('{ version: "v13",'));
-    await page.getByRole("button", { name: "Version v13", exact: true }).click();
-    assert.equal(await page.locator(".changelog-list li").count(), 13);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v14";/);
+    assert.ok(appSource.includes('{ version: "v14",'));
+    await page.getByRole("button", { name: "Version v14", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 14);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);
