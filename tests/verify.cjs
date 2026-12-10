@@ -3236,6 +3236,33 @@ async function scenario(name, fn, options = {}) {
     assert.equal(await page.locator(".resume-bubble").evaluate((element) => element.style.left), "12px");
   }, { importHistory: true });
 
+  await scenario("In-progress workout can be deleted by swiping, and the top bar order", async ({ page }) => {
+    await page.evaluate(() => { location.hash = "#list"; });
+    await page.waitForSelector(".screen-list");
+    await page.getByLabel("Open workout", { exact: true }).click();
+    await page.getByRole("button", { name: "Start Upper workout" }).click();
+    await page.waitForSelector(".screen-work-active");
+    const order = await page.locator(".work-topbar > *").evaluateAll((nodes) => nodes.map((node) => node.className.split(" ")[0] + (node.querySelector(".work-menu-toggle") ? "+menu" : "")));
+    assert.ok(order.findIndex((name) => name.includes("work-quit-btn")) < order.findIndex((name) => name.includes("work-menu")), order.join(","));
+    await page.getByLabel("Open menu").click();
+    await page.getByLabel("Open training calendar").click();
+    await page.waitForSelector(".screen-calendar");
+    const card = page.locator(".swipe-card").first();
+    const box = await card.boundingBox();
+    const cy = box.y + 40;
+    await page.mouse.move(box.x + box.width - 20, cy);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 80, cy, { steps: 4 });
+    await page.mouse.move(box.x + box.width - 150, cy, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForSelector(".swipe-delete", { state: "visible" });
+    assert.equal(await page.locator(".swipe-edit").count(), 0);
+    await page.locator(".swipe-delete").click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".resume-bubble").length === 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("wt.v1.active")), null);
+  });
+
   await scenario("Starting over an active workout asks first and Back keeps the program", async ({ page }) => {
     await startUpperFromList(page);
     await page.locator(".set-box").first().click();
@@ -3398,17 +3425,17 @@ async function scenario(name, fn, options = {}) {
     assert.ok(swInfo.scriptUrl.endsWith("/sw.js"));
     assert.ok(swInfo.scope.endsWith("/"));
     assert.ok(swInfo.cacheNames.some((name) => name.startsWith("workout-tracker-shell-")));
-    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v14"));
+    assert.ok(swInfo.cacheNames.includes("workout-tracker-shell-wt-v15"));
 
     const appSource = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
     assert.equal(/toISOString\s*\(/.test(appSource), false);
     assert.equal(/\b(?:alert|confirm|prompt)\s*\(/.test(appSource), false);
     assert.ok(appSource.includes('"wt.v1.programs"'));
     const swSource = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
-    assert.match(swSource, /const CACHE_VERSION = "wt-v14";/);
-    assert.ok(appSource.includes('{ version: "v14",'));
-    await page.getByRole("button", { name: "Version v14", exact: true }).click();
-    assert.equal(await page.locator(".changelog-list li").count(), 14);
+    assert.match(swSource, /const CACHE_VERSION = "wt-v15";/);
+    assert.ok(appSource.includes('{ version: "v15",'));
+    await page.getByRole("button", { name: "Version v15", exact: true }).click();
+    assert.equal(await page.locator(".changelog-list li").count(), 15);
     assert.match(swSource, /skipWaiting/);
     assert.match(swSource, /cache: "reload"/);
     assert.match(swSource, /clients\.claim/);

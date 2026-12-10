@@ -29,6 +29,7 @@
   // Newest first. The first entry is the version shown on the Programs screen;
   // keep it in step with CACHE_VERSION in sw.js.
   const CHANGELOG = Object.freeze([
+    { version: "v15", date: "10 Dec 2026", text: "Swipe left to delete a workout in progress, menu and quit icons swapped." },
     { version: "v14", date: "9 Dec 2026", text: "Workout top bar: icons folded into one menu, quit button with save or discard choice." },
     { version: "v13", date: "9 Dec 2026", text: "Draggable resume button with an entrance effect, add sets in the calendar, swipe a workout to edit or delete it." },
     { version: "v12", date: "8 Dec 2026", text: "Floating resume button with the rest timer, confirmation before quitting a workout, add or remove sets." },
@@ -2214,7 +2215,7 @@
     const quitIconButton = iconButton("x", "Quit workout", () =>
       showEndWorkoutConfirm("quit"), "work-quit-btn"
     );
-    topbar.append(breakSwitch, menuWrap, quitIconButton);
+    topbar.append(breakSwitch, quitIconButton, menuWrap);
     screen.append(topbar);
 
     const main = el("div", { class: "work-main" });
@@ -2918,7 +2919,8 @@
           ? "Workout ended without any logged sets."
           : "Workout quit without saving."
     );
-    navigate("log");
+    if (routeFromLocation() === "log") renderRoute();
+    else navigate("log");
   }
 
   function openActiveProgramEditor() {
@@ -3461,7 +3463,7 @@
       });
       selectedEvents.forEach((session) => {
         const sessionCard = createSessionCard(session);
-        list.append(session.inProgress ? sessionCard : createSwipeRow(session, sessionCard));
+        list.append(createSwipeRow(session, sessionCard));
       });
       screen.append(list);
     }
@@ -4050,7 +4052,7 @@
         el("h2", { class: "backup-section-title", id: titleId, text: "Delete this workout?" }),
         el("p", {
           class: "backup-copy",
-          text: `${session.title}, ${formatSessionDate(session.date)}, ${sets} ${pluralize(sets, "set")}. This cannot be undone.`
+          text: `${session.title}, ${formatSessionDate(session.date)}, ${sets} ${pluralize(sets, "set")}. ${session.inProgress ? "The workout in progress will be dropped. " : ""}This cannot be undone.`
         }),
         el("div", { class: "backup-apply" }, keepButton, deleteButton)
       )
@@ -4061,6 +4063,11 @@
     });
     deleteButton.addEventListener("click", () => {
       closeModal();
+      if (session.inProgress) {
+        finishWorkout({ save: false });
+        announce("Workout deleted.");
+        return;
+      }
       sessions = sessions.filter((entry) => entry !== session);
       persistSessions();
       renderRoute();
@@ -4143,7 +4150,9 @@
       el("span", { text: "Delete" })
     );
     card.classList.add("swipe-card");
-    row.append(editButton, deleteButton, card);
+    const canEdit = !session.inProgress;
+    if (canEdit) row.append(editButton);
+    row.append(deleteButton, card);
 
     let openX = 0;
     let gesture = null;
@@ -4198,7 +4207,7 @@
         }
       }
       const width = row.clientWidth;
-      const x = clamp(gesture.base + dx, -width, width);
+      const x = clamp(gesture.base + dx, -width, canEdit ? width : 0);
       card.style.transition = "none";
       card.style.transform = `translateX(${x}px)`;
       gesture.x2 = x;
@@ -4248,7 +4257,7 @@
         event.preventDefault();
         settle(-SWIPE_ACTION_WIDTH);
         deleteButton.focus();
-      } else if (event.key === "ArrowRight") {
+      } else if (event.key === "ArrowRight" && canEdit) {
         event.preventDefault();
         settle(SWIPE_ACTION_WIDTH);
         editButton.focus();
